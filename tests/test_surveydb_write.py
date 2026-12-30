@@ -957,6 +957,93 @@ def test_a_repeated_batch_answers_with_what_was_lost_the_first_time(
         assert not store.flush(Batch(id, f"1 {token}")).repeated
 
 
+GONE = DriveWarning("storage", "Some rows are missing.", 98.0, False, True)
+SPOILED = {
+    "rows": lambda batch: replace(batch, parts=[
+        replace(batch.parts[0], rows=[*batch.parts[0].rows, ap(6, name="\ud800")]),
+        batch.parts[1]]),
+    "kept": lambda batch: replace(batch, parts=[
+        batch.parts[0], replace(batch.parts[1], kept=[*batch.parts[1].kept,
+                                                      pick(6, name="\ud800")])]),
+    "stream": lambda batch: replace(batch, rows={**batch.rows, TRACK: [fix("\ud800")]}),
+    "table": lambda batch: replace(batch, tables={**batch.tables, AIRCRAFT: [
+        plane(callsign="\ud800")]}),
+}
+
+
+def stopping(id, spoil=SPOILED.values()):
+    """A stop that leaves out a row at each of these places, and says what to warn."""
+    batch = full_batch(id)
+    batch = replace(batch, state="stopped", stopped_at=300.0, if_lost=GONE,
+                    parts=[replace(batch.parts[0], created_at=90.0), batch.parts[1]])
+    for one in spoil:
+        batch = one(batch)
+    return batch
+
+
+@pytest.mark.parametrize("places", [[name] for name in SPOILED] + [list(SPOILED)], ids="+".join)
+def test_a_save_that_leaves_out_a_row_says_so_itself(folder, journal, places):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        id = make(store).id
+        before = store.revision(id)
+        batch = stopping(id, [SPOILED[name] for name in places])
+        answer = store.flush(batch)
+        assert (answer.lost, answer.repeated) == (len(places), False)
+        assert answer.session == store.session(id)
+        assert answer.session.state == "stopped"
+        assert answer.session.counts == dict(rows=9, placed=7, dropped=1 + len(places))
+        assert answer.session.warnings == (LOW, GONE)
+        assert store.revision(id) == before + 1
+        after = dump(folder)
+        assert store.flush(batch) == replace(answer, repeated=True)
+        assert dump(folder) == after
+
+
+def test_what_a_save_left_out_is_counted_with_it_or_not_at_all(folder, journal, monkeypatch):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        batch = stopping(make(store).id)
+        before = dump(folder)
+        writer = watched(store)
+        answer = store.flush(batch)
+        steps, after = writer.count, dump(folder)
+    clean = folder.parent / "before"
+    restore(clean, before)
+    with closing(open_reading_nothing(clean, monkeypatch)) as again:
+        for step in range(1, steps + 1):
+            watched(again, step)
+            with pytest.raises(OSError, match="disk I/O error"):
+                again.flush(batch)
+            assert dump(clean) == before, step
+        assert again.flush(batch) == answer
+        assert dump(clean) == after
+
+
+def test_a_save_that_says_nothing_of_the_drive_raises_what_it_had(survey, drive):
+    spoiled = {TRACK: [fix(1.0), fix("\ud800")]}
+    survey.flush(Batch(drive.id, "1", counts=dict(rows=4), warnings=[LOW]))
+    said = survey.flush(Batch(drive.id, "2", rows=spoiled, if_lost=GONE)).session
+    assert (said.counts, said.warnings) == (dict(rows=4, dropped=1), (LOW, GONE))
+    later = replace(GONE, since=500.0)
+    said = survey.flush(Batch(drive.id, "3", rows=spoiled, if_lost=later)).session
+    assert (said.counts, said.warnings) == (dict(rows=4, dropped=2), (LOW, GONE))
+    said = survey.flush(Batch(drive.id, "4", rows=spoiled, counts=dict(dropped=7),
+                              warnings=[GONE, LOW], if_lost=later)).session
+    assert (said.counts, said.warnings) == (dict(dropped=8), (GONE, LOW))
+    said = survey.flush(Batch(drive.id, "5", rows=spoiled, counts=dict(dropped=3),
+                              warnings=[LOW])).session
+    assert (said.counts, said.warnings) == (dict(dropped=3), (LOW,))
+    said = survey.flush(Batch(drive.id, "6", rows={TRACK: [fix(2.0)]}, if_lost=GONE)).session
+    assert (said.counts, said.warnings) == (dict(dropped=3), (LOW,))
+
+
+@pytest.mark.parametrize("wrong", ["Some rows are missing.", GONE.to_json(), True])
+def test_what_to_warn_is_a_warning(folder, survey, drive, wrong):
+    before = dump(folder)
+    with pytest.raises(TypeError, match="is a DriveWarning"):
+        survey.flush(Batch(drive.id, "1", rows={TRACK: [fix(1.0)]}, if_lost=wrong))
+    assert dump(folder) == before
+
+
 def test_the_first_batch_of_a_drive_repeats_none(survey, drive):
     assert not survey.flush(Batch(drive.id, "")).repeated
 

@@ -47,7 +47,8 @@ class PartWrite:
 class Batch:
     """One save of one drive. None leaves a value as it is, and ``stopped_at`` is written as
     given whenever ``state`` is given. A batch whose token is the last one kept is not written
-    again. One without a token is never recognised."""
+    again. One without a token is never recognised. ``if_lost`` is what to warn, with the count
+    raised, where the save leaves out a row."""
 
     session: str
     token: str | None
@@ -60,6 +61,7 @@ class Batch:
     stopped_at: float | None = None
     counts: Mapping[str, int] | None = None
     warnings: Sequence[DriveWarning] | None = None
+    if_lost: DriveWarning | None = None
 
 
 @dataclass(frozen=True)
@@ -378,6 +380,8 @@ def ready(batch: Batch) -> Ready:
     token = batch.token
     if token is not None and (type(token) is not str or not is_text(token)):
         raise ValueError("a token is text")
+    if batch.if_lost is not None and not isinstance(batch.if_lost, DriveWarning):
+        raise TypeError("what to warn is a DriveWarning")
     for stream in batch.rows:
         check_stream(stream)
     for table in (*batch.tables, *batch.dropped):

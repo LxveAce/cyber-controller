@@ -1003,6 +1003,15 @@ class Survey:
         lost += sum([drive.settle(stream, rows) for stream, rows in ready.rows])
         if batch.token is not None:
             values["last_batch"] = f"{lost} {batch.token}"
+        if lost and batch.if_lost is not None:
+            # A second save to say so is one the disk could refuse.
+            stored = _load(drive._connection, batch.session)
+            counts = stored.counts if counts is None else counts
+            warnings = tuple(stored.warnings if batch.warnings is None else batch.warnings)
+            if batch.if_lost.text not in [one.text for one in warnings]:
+                warnings += (batch.if_lost,)
+            values.update(counts={**counts, "dropped": counts.get("dropped", 0) + lost},
+                          warnings=warnings)
         for table, keys in ready.dropped:
             drive.drop(table, keys)
         for table, rows in ready.tables:
