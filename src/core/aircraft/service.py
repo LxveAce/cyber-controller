@@ -5,8 +5,10 @@ import time
 from dataclasses import dataclass, field
 
 from src.config.settings_schema import rejected_in
+from src.core import safety, stop_gate
 from src.core.field import codec
 from src.core.field.files import LiveRing
+from src.core.stop_order import Admission
 
 from .captures import clock_shift, gps_sample
 from .feed import SOURCES, Feed
@@ -63,6 +65,10 @@ def _row(plane, fix, now):
                 age_seconds=max(0, now - plane.last_seen))
 
 
+def _overtaken(what):
+    return {"ok": False, "stopped": True, "reason": safety.STOPPED_FIRST.format(what)}
+
+
 class AircraftService:
     def __init__(self, owner, position, captures, ctx):
         self._owner = owner
@@ -82,13 +88,15 @@ class AircraftService:
         self._recording = None
         self._capture_error = ""
 
-    def start_viewer(self, source="auto", receiver_id=""):
-        return self._attach(True, None, source, receiver_id)
+    def start_viewer(self, source="auto", receiver_id="", *, stopped: Admission | None = None):
+        """Listen for a page. *stopped* is the place of the request that asked: a STOP ALL since
+        then refuses it, and the answer says so under ``stopped``."""
+        return self._attach(True, None, source, receiver_id, stopped)
 
     def start(self, session_id, request):
         return self._attach(False, session_id, request.get("source"), request.get("receiver_id", ""))
 
-    def _attach(self, viewer, session_id, source, receiver_id):
+    def _attach(self, viewer, session_id, source, receiver_id, stopped=None):
         with self._lock:
             if self._closed or (self._thread and self._stop.is_set()):
                 return {"ok": False, "reason": "Aircraft reception is closing."}
@@ -107,21 +115,24 @@ class AircraftService:
                 receiver_id = ""
             if not isinstance(receiver_id, str) or len(receiver_id) > 64:
                 return {"ok": False, "reason": "Invalid receiver."}
-            if viewer:
-                self._viewer = True
-            else:
-                self._drive = _Drive(session_id, time.time() if self._thread else 0)
-            if self._thread is None:
-                self._tracker = AircraftTracker()
-                self._frames = LiveRing(20_000)
-                self._stop = threading.Event()
-                self._state = "starting"
-                self._source, self._receiver = source, receiver_id
-                feed = Feed(self._owner, self._position, settings, self._stop,
-                            self._batch, self._set_state)
-                self._thread = threading.Thread(target=self._run, args=(feed, source, receiver_id),
-                                                name="aircraft", daemon=True)
-                self._thread.start()
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    return _overtaken("aircraft source")
+                if viewer:
+                    self._viewer = True
+                else:
+                    self._drive = _Drive(session_id, time.time() if self._thread else 0)
+                if self._thread is None:
+                    self._tracker = AircraftTracker()
+                    self._frames = LiveRing(20_000)
+                    self._stop = threading.Event()
+                    self._state = "starting"
+                    self._source, self._receiver = source, receiver_id
+                    feed = Feed(self._owner, self._position, settings, self._stop,
+                                self._batch, self._set_state)
+                    self._thread = threading.Thread(target=self._run, name="aircraft", daemon=True,
+                                                    args=(feed, source, receiver_id))
+                    self._thread.start()
             return self.status()
 
     def _run(self, feed, source, receiver_id):

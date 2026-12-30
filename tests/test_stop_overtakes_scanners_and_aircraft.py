@@ -35,6 +35,8 @@ from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace import test_wire_capture as packets
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.scanner_shell import told
+from tests.workspace.test_flight_source import document, drive, offline
+from tests.workspace.test_parity_receiver_handoff import receiver
 from tests.workspace.test_scanner_nodes import (  # noqa: F401
     fleet,
     make_hub,
@@ -412,6 +414,61 @@ def test_stop_all_does_not_wait_for_the_hub_to_save(rig):  # noqa: F811
 def test_stop_all_does_not_wait_for_the_capture_to_look_up_an_account():
     with packets.capture() as (_, _, service, field):
         assert asked_while(service.lock, field)
+
+
+# Aircraft reception. The fresh local feed is made stale, so a start claims the receiver.
+
+AIRCRAFT = "aircraft"
+
+
+def listening(d):
+    return (d.air._viewer, d.owner.owner_of(receiver(0).id), d.air._captures.list())
+
+
+def flights(desk, command, **fields):
+    return pressed(Bench(desk.client, AIRCRAFT), "aircraft." + command, reviewed=False, **fields)
+
+
+def reception(d):
+    path, fields, headers = flights(d, "reception", selected="")
+    send = Sender(d.client.application, d.client)
+    return send(path, fields, stopped=False, headers=headers).json["result"]
+
+
+@contextmanager
+def sky(request):
+    with offline(request.getfixturevalue("tmp_path")) as d:
+        document(d, 31)
+        yield d
+
+
+@way("aircraft source")
+def aircraft_source(request):
+    with sky(request) as d:
+        yield Door(d.client, "aircraft source", older("/api/aircraft/viewer", source="auto"),
+                   d.air.running, lambda: listening(d), "aircraft",
+                   older("/api/aircraft/viewer/stop"))
+
+
+@way("aircraft source, page")
+def aircraft_source_page(request):
+    with sky(request) as d:
+        yield Door(d.client, "aircraft source", lambda: flights(d, "listen", source="auto"),
+                   d.air.running, lambda: listening(d), "aircraft",
+                   lambda: flights(d, "detachViewer", viewer=reception(d)["viewer"]))
+
+
+@way("aircraft source, shared with a drive")
+def aircraft_source_shared(request):
+    with sky(request) as d:
+        def share():
+            if not d.drive.running():
+                drive(d)
+            return flights(d, "share", drive=reception(d)["drive"])
+        yield Door(d.client, "aircraft source", share, lambda: d.air._viewer,
+                   lambda: d.air._viewer, "aircraft",
+                   lambda: flights(d, "detachViewer", viewer=reception(d)["viewer"]),
+                   sender=Known)
 
 
 # Every door above.

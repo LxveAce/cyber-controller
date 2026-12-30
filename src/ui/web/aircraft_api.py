@@ -9,7 +9,7 @@ from src.core.aircraft.feed import SOURCES
 from src.core.aircraft.files import STEM
 from src.core.aircraft.tracker import range_bearing
 from src.core.field.codec import Page, integer
-from src.ui.web import gate_api
+from src.ui.web import field_wiring, gate_api
 
 _FORMATS = {
     "track": ("track.csv", "text/csv"),
@@ -27,6 +27,11 @@ def _body():
     if not isinstance(data, dict):
         _fail(400, "Expected a JSON object.")
     return data
+
+
+def _started(answer):
+    """The answer of a start, which STOP ALL may have overtaken."""
+    return answer, 409 if answer.get("stopped") else 200
 
 
 def _bounds():
@@ -97,11 +102,13 @@ def register(app, ctx):
     def aircraft_state():
         return service().status()
 
+    field_wiring.admitted_on_arrival(app, "aircraft_viewer", "stopped", ctx.admit)
+
     @app.route("/api/aircraft/viewer", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def aircraft_viewer():
+    def aircraft_viewer(*, stopped=field_wiring.not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Aircraft reception starts")
         data = _body()
         source = data.get("source")
@@ -110,7 +117,7 @@ def register(app, ctx):
             _fail(400, "Unknown aircraft source.")
         if not isinstance(receiver_id, str) or len(receiver_id) > 64:
             _fail(400, "Invalid receiver.")
-        return service().start_viewer(source, receiver_id)
+        return _started(service().start_viewer(source, receiver_id, stopped=stopped))
 
     @app.route("/api/aircraft/viewer/stop", methods=["POST"])
     @ctx.requires_auth

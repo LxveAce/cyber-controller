@@ -129,7 +129,10 @@ def bind(services):
                         if air.running():
                             abort(409, "Aircraft reception is busy. Refresh reception.")
                         source = call.request["source"]
-                    if not air.start_viewer(source).get("viewer"):
+                    began = air.start_viewer(source, stopped=call.stopped)
+                    if began.get("stopped"):
+                        abort(409, began["reason"])
+                    if not began.get("viewer"):
                         abort(409, "Aircraft reception is closing. Retry after release.")
                     if not joining:
                         identify(air)

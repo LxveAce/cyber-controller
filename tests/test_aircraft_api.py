@@ -1,10 +1,11 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from flask import Flask
 
 from src.core.field.codec import Page
+from src.core.stop_order import StopOrder
 from src.ui.web import aircraft_api
 
 BASE = "/api/aircraft"
@@ -17,6 +18,7 @@ def viewer():
     aircraft, library = Mock(), Mock()
     services = {"aircraft": aircraft, "capture_library": library, "position": None}
     ctx = SimpleNamespace(service=services.get, local_only=True, behind_proxy=False,
+                          admit=StopOrder().admit,
                           requires_auth=lambda view: view, requires_csrf=lambda view: view)
     aircraft_api.register(app, ctx)
     return app.test_client(), aircraft, library, ctx
@@ -33,7 +35,7 @@ def test_viewer_and_capture_use_shared_service(viewer):
     aircraft.start_viewer.assert_not_called()
     ctx.behind_proxy = False
     assert client.post(BASE + "/viewer", json=data).json["shared"]
-    aircraft.start_viewer.assert_called_once_with("auto", "radio")
+    aircraft.start_viewer.assert_called_once_with("auto", "radio", stopped=ANY)
     assert client.post(BASE + "/capture", json={"on": "false"}).status_code == 400
     assert client.post(BASE + "/capture", json={"on": True}).json["active"]
     aircraft.capture.assert_called_once_with(True)
