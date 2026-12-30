@@ -241,12 +241,18 @@ def test_streamed_zip(check):
     assert check(data).proved == {"structure"}
 
 
-@pytest.mark.parametrize("flag,word", [(1, "encrypted"), (0x20, "unsupported")],
-                         ids=["encrypted", "patched-data"])
-def test_unsupported_member_flags(check, flag, word):
+@pytest.mark.parametrize("name,flag,word", [
+    pytest.param("manifest.json", 1, "encrypted", id="encrypted"),
+    pytest.param("manifest.json", 0x20, "unsupported", id="patched-data"),
+    pytest.param("app.bin", 1, "encrypted", id="encrypted-payload"),
+])
+def test_unsupported_member_flags(check, name, flag, word):
     data = bytearray(package())
-    directory = data.index(b"PK\x01\x02")
-    data[6] |= flag
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        local = archive.getinfo(name).header_offset
+        filename = data.index(name.encode(), archive.start_dir)
+        directory = data.rindex(b"PK\x01\x02", archive.start_dir, filename)
+    data[local + 6] |= flag
     data[directory + 8] |= flag
     unchecked(check(data), word)
 
