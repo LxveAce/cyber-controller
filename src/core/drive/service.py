@@ -667,13 +667,14 @@ class DriveService:
         return recorder.session
 
     def stop(self, id: str, *, keep: bool, confirm_discard=False, upload_admission=None) -> DriveSession:
+        # STOP ALL and Resume can replace the drive without changing its session id.
+        drive = self._active
         if upload_admission is None:
             uploads = self._uploads
             queue = uploads.queue if uploads is not None else None
             upload_admission = (queue, queue.admit() if queue is not None else 0)
         with self._lock:
-            drive = self._active
-            if not drive or drive.recorder.session.id != id:
+            if drive is None or drive is not self._active or drive.recorder.session.id != id:
                 raise ValueError("No matching drive is running.")
             if not boolean(keep) and confirm_discard is not True:
                 raise ValueError("Confirm discard before stopping without saving.")
