@@ -82,7 +82,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Settings > Help, search the guides, terms, workspace credits and licence without an internet connection. Open About and licence to see the running version and the full licence text.
 - In Reports > History, watch live events, filter past activity, check a log's chain, export a redacted copy and manage logs after a confirmation.
 - In Reports > Incidents, open an incident log from this computer, filter it by line, and save the whole report, the matching rows or selected case references.
-- In Scan > Sensing, see the room readings, rejected samples and RuView measurements together, and manage profiles, calibration, recordings and local history.
+- In Scan > Sensing, see the room readings, rejected samples and RuView measurements together, manage profiles, calibration and recordings, and look over local history.
 
 ### Changed
 
@@ -277,7 +277,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On Ghost ESP boards, `karma stop`, `blespam -s` and `dhcpstarve stop` are sent without a confirmation question. `tplinktest off` is no longer sent after STOP ALL and no longer cancels other lines waiting for that board.
 - A deeply nested line in an incident log counts as one bad line instead of failing the whole file.
 - Pi, OS and Tails downloads check the address that is actually requested, so a redirect cannot pass the host check and connect somewhere else. Pi image listings check each redirect too.
-- A LxveOS arm line with an unexpected answer field no longer raises an error or fills the log, and does not change whether the board shows as armed.
+- A LxveOS arm line carrying a stray answer field no longer raises an error or fills the log.
 
 ### Removed
 
