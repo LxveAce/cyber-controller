@@ -98,7 +98,7 @@ from src.core.firmware.toolrun import (
     tells_of_writes,
 )
 from src.core.port_arbitration import canonical_port
-from src.core.storage import paths as app_paths
+from src.core.storage import paths
 from src.security import win_acl
 from src.security.win_acl import Protection
 
@@ -686,20 +686,20 @@ def _read_first(held: Held, request: Request, plan: Plan, known: Known,
                 return Refused(f"Pre-flash backup did not pass: {words} {_NOT_DONE[kind]}",
                                why or "no backup")
             continue
-        paths = {role: proof.file.path for role, proof in checked.items()}
+        where = {role: proof.file.path for role, proof in checked.items()}
         if output:
             folder = _closed_folder(held)
             if folder is None:
                 return _refused(kind, _NO_FOLDER, "no folder")
-            paths[output] = os.path.join(folder.path, "read")
-        end = _start(step, held.port, paths, record, tell)
+            where[output] = os.path.join(folder.path, "read")
+        end = _start(step, held.port, where, record, tell)
         if isinstance(end, Refused):
             return replace(end, reason=f"{_NOT_DONE[kind]} {end.reason}")
         if refusal := _not_read_well(kind, end, record):
             return refusal
         if output == esptool._BOARDS_TABLE:
             try:
-                table = Path(paths[output]).read_bytes()
+                table = Path(where[output]).read_bytes()
             except OSError:
                 log.warning("the partition table of a board could not be read back", exc_info=True)
                 return _refused(kind, "The board's partition table could not be read.",
@@ -781,10 +781,10 @@ def _back_up(held: Held, step: RunTool, role: str, plan: Plan, record: Backend, 
     return outcome
 
 
-def _start(step: RunTool, port: str, paths: Mapping[str | Folder, str], record: Backend,
+def _start(step: RunTool, port: str, where: Mapping[str | Folder, str], record: Backend,
            tell: Line) -> ToolEnd | Refused:
     """Run a start of the plan that writes nothing to the board."""
-    argv = _argv(step, port, paths)
+    argv = _argv(step, port, where)
     if isinstance(argv, Refused):
         return argv
     # A step that says it writes the board has no Touch, and the ValueError is a fault of its plan.
@@ -793,17 +793,17 @@ def _start(step: RunTool, port: str, paths: Mapping[str | Folder, str], record: 
 
 
 def _argv(step: RunTool, port: str,
-          paths: Mapping[str | Folder, str]) -> tuple[str, ...] | Refused:
+          where: Mapping[str | Folder, str]) -> tuple[str, ...] | Refused:
     """The words that start *step*, with what each stand-in in them stands for."""
     words = list(step.program.start)
     for word in step.argv:
         match word:
             case Port():
                 words.append(port)
-            case File(role=role, prefix=prefix) if role in paths:
-                words.append(prefix + paths[role])
-            case Folder() if word in paths:
-                words.append(paths[word])
+            case File(role=role, prefix=prefix) if role in where:
+                words.append(prefix + where[role])
+            case Folder() if word in where:
+                words.append(where[word])
             case File(role=role):
                 return Refused(f"The app has not checked the {role} file.", "not checked")
             case Folder(roles=roles):
@@ -872,16 +872,16 @@ def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
         return replace(refusal, reason=f"{_NOT_DONE[kind]} {refusal.reason}")
 
     folder, staged = None, {}
-    paths: dict[str | Folder, str] = {}
+    where: dict[str | Folder, str] = {}
     if singles or folders:
         folder = _closed_folder(held)
         if folder is None:
             return _refused(kind, _NO_FOLDER, "no folder")
         places = [(role, folder.path, role) for role in sorted(singles)]
         for number, each in enumerate(dict.fromkeys(folders), 1):
-            paths[each] = os.path.join(folder.path, f"files {number}")
-            os.mkdir(paths[each], 0o700)
-            places += [(role, paths[each], f"{role} in folder {number}") for role in each.roles]
+            where[each] = os.path.join(folder.path, f"files {number}")
+            os.mkdir(where[each], 0o700)
+            places += [(role, where[each], f"{role} in folder {number}") for role in each.roles]
         for role, place, known_as in places:
             file = checked[role].file
             path = os.path.join(place, file.name)
@@ -895,8 +895,8 @@ def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
                 return _refused(kind, f"The {role} file changed after it was checked.", "changed")
             staged[known_as] = Staged(path, digest)
             if place == folder.path:
-                paths[role] = path
-    command = _argv(write, held.port, paths)
+                where[role] = path
+    command = _argv(write, held.port, where)
     if left := engine._left_on_the_port():
         return _refused(kind, left, "port held")
     mark = engine._writing()
@@ -909,10 +909,10 @@ def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
 def _copy(source: str, to: str) -> str:
     """Copy *source* to the new file *to*, and give the digest of the bytes that were written."""
     digest = hashlib.sha256()
-    with open(source, "rb") as file, open(to, "xb") as copy:
+    with open(source, "rb") as file, open(to, "xb") as out:
         while piece := file.read(_MIB):
             digest.update(piece)
-            copy.write(piece)
+            out.write(piece)
     return digest.hexdigest()
 
 
@@ -924,7 +924,7 @@ def _perform(held: Held, plan: Plan, admitted: Admitted, record: Backend, tell: 
 def _closed_folder(held: Held) -> Protection | None:
     """A new folder that only this user can enter, for as long as *held* lasts. The app's own folder
     is the second choice: a computer whose temporary folder cannot be closed can still flash."""
-    for place in (tempfile.gettempdir, app_paths.root):
+    for place in (tempfile.gettempdir, paths.root):
         try:
             above = Path(place())
             above.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -933,7 +933,7 @@ def _closed_folder(held: Held) -> Protection | None:
             folder = win_acl.secure_dir(made)
             if _is_closed(folder):
                 return folder
-        except (OSError, app_paths.HomeUnknown, app_paths.RootRefused, app_paths.RootOutside):
+        except (OSError, paths.HomeUnknown, paths.RootRefused, paths.RootOutside):
             log.warning("a folder for the files of a job could not be made", exc_info=True)
     return None
 
@@ -951,5 +951,4 @@ def _remove(folder: str) -> None:
         shutil.rmtree(folder)
     except OSError:
         # A tool that was not seen gone may still read what lies in it.
-        log.warning("the folder %s of a job could not be removed, and is left",
-                    os.path.basename(folder), exc_info=True)
+        log.warning("a folder of a job could not be removed, and is left", exc_info=True)
