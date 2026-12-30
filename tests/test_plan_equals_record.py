@@ -27,7 +27,7 @@ from src.core import firmware_file, flash_core, flash_engine
 from src.core.backends.sd_backend import DriveTarget
 from src.core.firmware import registry
 from src.core.firmware.backend import NoOptions, Planned, Program
-from src.core.firmware.backends import drive, esptool, uf2
+from src.core.firmware.backends import drive, esptool
 from src.core.firmware.outcome import Refused
 from src.core.firmware.pipeline import Result
 from src.core.firmware.plan import (
@@ -654,10 +654,8 @@ def test_erasing_a_board_is_asked_for_and_can_be_confirmed(monkeypatch):
     assert yes.write.argv == ("--port", Port("COM7"), "erase-flash")
 
 
-def _copied(monkeypatch, volumes, volume=None, consent=(Confirm.UNPROVEN_TOOL,), target=None):
-    """A firmware that is copied to a UF2 drive, by a stand-in for its backend."""
-    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned(
-        (FileRef("uf2", Expect("uf2")),), CopyToVolume(File("uf2"))), raising=False)
+def _copied(volumes, volume=None, consent=(Confirm.UNPROVEN_TOOL,), target=None):
+    """A firmware that is copied to a UF2 drive."""
     profile = replace(_registry().profiles["marauder"], flash=How("uf2", NoOptions()), chip="")
     shelf = registry.Registry({profile.id: profile}, (), frozenset())
     return resolve(
@@ -666,21 +664,21 @@ def _copied(monkeypatch, volumes, volume=None, consent=(Confirm.UNPROVEN_TOOL,),
         Known(shelf, release=Release((Build("one.uf2", "rp2040"),)), volumes=volumes))
 
 
-def test_a_copy_goes_to_the_one_drive_or_the_chosen_one(monkeypatch):
+def test_a_copy_goes_to_the_one_drive_or_the_chosen_one():
     one, two = {"E:\\": "E:\\ (Board-ID: RP2)"}, {"E:\\": "E:\\ (a)", "F:\\": "F:\\ (b)"}
-    assert _copied(monkeypatch, one).write == CopyToVolume(File("uf2"), "E:\\")
-    chosen = [_copied(monkeypatch, two, drive_) for drive_ in two]
+    assert _copied(one).write == CopyToVolume(File("firmware"), "E:\\")
+    chosen = [_copied(two, drive_) for drive_ in two]
     assert [plan.write.volume for plan in chosen] == list(two)
     assert chosen[0].digest() != chosen[1].digest()
-    assert _copied(monkeypatch, {}).reason == flash_engine.NO_UF2_BOARD
-    assert "E:\\ (a), F:\\ (b)" in _copied(monkeypatch, two).reason
-    assert "no longer" in _copied(monkeypatch, one, "F:\\").reason
+    assert _copied({}).reason == flash_engine.NO_UF2_BOARD
+    assert "E:\\ (a), F:\\ (b)" in _copied(two).reason
+    assert "no longer" in _copied(one, "F:\\").reason
 
 
-def test_a_tool_no_board_has_shown_is_asked_for_and_can_be_confirmed(monkeypatch):
-    asked = _copied(monkeypatch, {"E:\\": ""}, consent=())
+def test_a_tool_no_board_has_shown_is_asked_for_and_can_be_confirmed():
+    asked = _copied({"E:\\": ""}, consent=())
     assert (asked.ask, asked.why) == (Confirm.UNPROVEN_TOOL, "not shown")
-    assert isinstance(_copied(monkeypatch, {"E:\\": ""}), Plan)
+    assert isinstance(_copied({"E:\\": ""}), Plan)
 
 
 def test_a_label_refuses_nothing():
@@ -881,17 +879,14 @@ def test_a_place_that_is_still_to_come_is_no_place():
     assert "still to be confirmed" in answer.reason
 
 
-def test_a_backup_first_needs_a_board_esptool_reads(monkeypatch):
-    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned((), None), raising=False)
+def test_a_backup_first_needs_a_board_esptool_reads():
     request, known = _marauder(pre_backup=True, asks={"consent": [Confirm.UNPROVEN_TOOL]},
                                known=_of(flash=How("uf2", NoOptions())))
     assert resolve(request, known).reason == (
         "A pre-flash backup needs an esptool serial port. Nothing was written.")
 
 
-def test_a_build_with_a_way_of_its_own_is_flashed_that_way(monkeypatch):
-    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned(
-        (), CopyToVolume(File("uf2"))), raising=False)
+def test_a_build_with_a_way_of_its_own_is_flashed_that_way():
     plan = resolve(*_marauder("", release=(Build("one.uf2", "esp32", backend="uf2"),),
                               asks={"consent": [Confirm.UNPROVEN_TOOL]},
                               known={"volumes": {"E:\\": ""}}))

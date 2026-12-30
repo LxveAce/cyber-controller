@@ -1,0 +1,156 @@
+[
+  {
+    "case": "meshtastic/chip not read/full/meshtastic-pico-missing",
+    "field": "refused.message",
+    "old": "Nothing was written. meshtastic-pico-missing is not a build in the latest release of this firmware. Choose one of its builds and press Flash again.",
+    "new": "Nothing was written. meshtastic-pico-missing is not in the latest release of this firmware. Choose one of its builds and press Flash again.",
+    "reason": "The plan says this of every firmware in one sentence, and the old path had two for it."
+  },
+  {
+    "case": "meshtastic/chip not read/full/meshtastic-pico-missing",
+    "field": "refused.choose_from",
+    "old": [
+      "meshtastic-pico-1.2.3",
+      "meshtastic-picow-1.2.3",
+      "meshtastic-rak11310-1.2.3"
+    ],
+    "new": [
+      "meshtastic-pico-1.2.3",
+      "meshtastic-picow-1.2.3",
+      "meshtastic-rak11310-1.2.3",
+      "meshtastic-pico2-1.2.3",
+      "meshtastic-pico2w-1.2.3",
+      "meshtastic-rak4631-1.2.3",
+      "meshtastic-t-echo-1.2.3",
+      "meshtastic-nano-g2-ultra-1.2.3",
+      "meshtastic-thinknode_m1-1.2.3",
+      "meshtastic-tracker-t1000-e-1.2.3",
+      "meshtastic-seeed_xiao_nrf52840_kit-1.2.3",
+      "meshtastic-heltec-mesh-node-t114-1.2.3",
+      "meshtastic-wio-tracker-wm1110-1.2.3",
+      "meshtastic-rak2560-1.2.3",
+      "meshtastic-canaryone-1.2.3"
+    ],
+    "reason": "The old path took the chip from the part of the name that it knew. The board was not read and the name is in no build, so the plan offers every build of the release."
+  },
+  {
+    "case": "meshtastic/chip not read/full/pico2w",
+    "field": "refused.message",
+    "old": "Nothing was written. The latest release of this firmware has no build for RP2350.",
+    "new": "Nothing was written. pico2w is not in the latest release of this firmware. Choose one of its builds and press Flash again.",
+    "reason": "The old path took the name for an RP2350's and told of the chip. The plan takes no chip from a name that is in no build, and tells of the name."
+  },
+  {
+    "case": "meshtastic/chip not read/full/pico2w",
+    "field": "refused.choose_from",
+    "old": [],
+    "new": [
+      "meshtastic-pico-1.2.3",
+      "meshtastic-picow-1.2.3",
+      "meshtastic-rak11310-1.2.3"
+    ],
+    "reason": "The old path offered nothing. The release has builds, so the plan lists them."
+  },
+  {
+    "case": "meshtastic/chip not read/full/pico/kept",
+    "field": "files",
+    "old": [],
+    "new": [
+      {
+        "place": "E:\\",
+        "role": "firmware",
+        "name": "firmware-rp2040-1.2.3_firmware-pico-1.2.3.uf2",
+        "source": "https://github.com/meshtastic/firmware/releases/download/v1.2.3/firmware-rp2040-1.2.3.zip"
+      }
+    ],
+    "reason": "The old path refuses a UF2 copy when it is offline, though the file is kept here. The plan names the file all the same. Whether its copy is good is found when it is read."
+  },
+  {
+    "case": "meshtastic/chip not read/full/pico/kept",
+    "field": "refused",
+    "old": {
+      "message": "Nothing was written. GitHub could not be reached. The system said: the network is out of reach. Check the connection and flash again.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "new": null,
+    "reason": "The old path refuses a UF2 copy when it is offline, though the file is kept here. The plan names the file all the same. Whether its copy is good is found when it is read."
+  },
+  {
+    "case": "catsniffer/chip not read/full/catsniffer-v3.1.0.1.uf2/cc2538-bsl",
+    "field": "files",
+    "old": [],
+    "new": [
+      {
+        "place": "E:\\",
+        "role": "firmware",
+        "name": "catsniffer-v3.1.0.1.uf2",
+        "source": "https://github.com/ElectronicCats/CatSniffer-Firmware/releases/download/v3.1.0.1/catsniffer-v3.1.0.1.uf2"
+      }
+    ],
+    "reason": "The app's list left this board's file out, and took the name for a wrong one. The person names the board, and its profile names this file for it."
+  },
+  {
+    "case": "catsniffer/chip not read/full/catsniffer-v3.1.0.1.uf2/cc2538-bsl",
+    "field": "refused",
+    "old": {
+      "message": "Nothing was written. catsniffer-v3.1.0.1.uf2 is not a build in the latest release of this firmware. Choose one of its builds and press Flash again.",
+      "choose_from": [
+        "sniffer_fw_Catsniffer_v3.x.hex"
+      ],
+      "try_mode": ""
+    },
+    "new": null,
+    "reason": "The app's list left this board's file out, and took the name for a wrong one. The person names the board, and its profile names this file for it."
+  },
+  {
+    "case": "catsniffer/bridge only",
+    "field": "files",
+    "old": [],
+    "new": [
+      {
+        "place": "E:\\",
+        "role": "firmware",
+        "name": "catsniffer-v3.1.0.1.uf2",
+        "source": "https://github.com/ElectronicCats/CatSniffer-Firmware/releases/download/v3.1.0.1/catsniffer-v3.1.0.1.uf2"
+      }
+    ],
+    "reason": "The app's list left this board's file out, and no board could be named. The person names the board, and its profile names this file for it."
+  },
+  {
+    "case": "catsniffer/bridge only",
+    "field": "refused",
+    "old": {
+      "message": "Nothing was written. The latest release of this firmware has no build.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "new": null,
+    "reason": "The app's list left this board's file out, and no board could be named. The person names the board, and its profile names this file for it."
+  },
+  {
+    "case": "whad_butterfly/lab-only/uf2 only",
+    "field": "files",
+    "old": [],
+    "new": [
+      {
+        "place": "E:\\",
+        "role": "firmware",
+        "name": "butterfly-mdk-fwupgrade.uf2",
+        "source": "https://github.com/whad-team/butterfly/releases/download/fixture/butterfly-mdk-fwupgrade.uf2"
+      }
+    ],
+    "reason": "The app's list left this board's file out, and no board could be named. The person names the board, and its profile names this file for it."
+  },
+  {
+    "case": "whad_butterfly/lab-only/uf2 only",
+    "field": "refused",
+    "old": {
+      "message": "Nothing was written. The latest release of this firmware has no build for NRF52840.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "new": null,
+    "reason": "The app's list left this board's file out, and no board could be named. The person names the board, and its profile names this file for it."
+  }
+]

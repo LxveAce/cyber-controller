@@ -10,7 +10,17 @@ from typing import Literal
 from src.core import firmware_file, flash_core
 from src.core.firmware.backend import Asked, Backend, FromPackage, Planned, Program, bundled
 from src.core.firmware.outcome import Refused
-from src.core.firmware.plan import Arg, Build, Expect, File, FileRef, FromBoard, Port, RunTool
+from src.core.firmware.plan import (
+    Arg,
+    Build,
+    Expect,
+    File,
+    FileRef,
+    FromBoard,
+    Port,
+    RunTool,
+    kept_as,
+)
 from src.core.firmware.schema import BootSet, FlashFreq, Images, NotFixed, TreeBoot
 
 
@@ -89,7 +99,7 @@ def plan_flash(asked: Asked) -> Planned | Refused:
     app = FileRef(
         firmware_file.WHOLE if whole else firmware_file.APP,
         Expect(firmware_file.WHOLE if whole else firmware_file.APP, chip, build.pin),
-        _kept_as(build.url, build.member) if build.member else build.name,
+        kept_as(build.url, build.member) if build.member else build.name,
         build.url, member=build.member, size=build.size, digest=build.digest)
     placed = (_where_the_board_has_it(asked, app, "full" if boots else "") if alone
               else _in_full(asked, app, whole))
@@ -185,7 +195,7 @@ def _boot_files(asked: Asked) -> _Placed | Refused:
 
     if build.support_members:
         return [(hex(at), FileRef(
-            _role_of(member), Expect(_role_of(member), chip), _kept_as(build.url, member),
+            _role_of(member), Expect(_role_of(member), chip), kept_as(build.url, member),
             build.url, member=member, size=build.size, digest=build.digest))
             for member, at in build.support_members]
     if not isinstance(support, TreeBoot):
@@ -247,7 +257,7 @@ def _pinned_for(build: Build, asked: Asked, boots: BootSet) -> _Placed | Refused
         role = _role_of(file.part)
         member = pinned.member.format(board=build.board, part=file.part)
         placed.append((hex(file.offset), FileRef(
-            role, Expect(role, asked.chip, file.sha256), _kept_as(archive.url, member),
+            role, Expect(role, asked.chip, file.sha256), kept_as(archive.url, member),
             archive.url, member=member, size=archive.size, digest=archive.digest)))
     return placed
 
@@ -262,9 +272,3 @@ def _role_of(name: str) -> str:
     if any(part in name for part in ("boot_app0", "ota-data", "ota_data")):
         return "boot data"
     return name
-
-
-def _kept_as(url: str, member: str) -> str:
-    """The name on this computer of *member* of the archive at *url*."""
-    archive = url.rpartition("/")[2].rpartition(".")[0]
-    return f"{archive}_{member.rpartition('/')[2]}"

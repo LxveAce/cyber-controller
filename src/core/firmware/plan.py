@@ -40,6 +40,7 @@ from src.core.firmware.request import (
     Target,
 )
 from src.core.firmware.schema import (
+    Board,
     FlashChip,
     GithubRelease,
     How,
@@ -147,6 +148,12 @@ class FileRef:
     member: str = ""
     size: int | None = None
     digest: str = ""
+
+
+def kept_as(url: str, member: str) -> str:
+    """The name on this computer of *member* of the archive at *url*."""
+    archive = url.rpartition("/")[2].rpartition(".")[0]
+    return f"{archive}_{member.rpartition('/')[2]}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,7 +344,7 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
                 "board that is connected.", "another board", chip=chip)
         chip = chip or (board.chip if board else "") or profile.chip.replace("auto", "")
         how = profile.how_for(board)
-        build = _choose(job.build, chip, profile, known.release)
+        build = _choose(job.build, chip, profile, known.release, board)
         if isinstance(build, Build) and build.backend not in ("", how.with_):
             how = How(build.backend, _module_of(build.backend).BACKEND.options())
     else:
@@ -463,15 +470,23 @@ def _to_confirm(request: Request, record: Backend, build: Build | None) -> Refus
 
 
 def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None,
-            ) -> Build | Refused:
+            named_board: Board | None) -> Build | Refused:
     """The build of *release* for a board with *chip*: the one that is asked for, or the only one
-    there is. With no chip the board was not read, and every build is one it could be."""
+    there is. With no chip the board was not read, and every build is one it could be. A named
+    board that takes a file of its own is offered no other."""
     if isinstance(profile.source, (YourFile, NoSource)):
         return Refused("Choose a firmware file first.", "no file", chip=chip)
     if release is None or release.not_asked:
         why = release.not_asked if release else "The builds of its release are not known."
         return Refused(f"Nothing was written. {why}", "no release", chip=chip)
     builds = _with_a_chip(release.builds, profile)
+    if named_board and named_board.takes:
+        # A listing can give each of its files the chip of the firmware's first board.
+        builds = tuple(replace(build, chip=named_board.chip or build.chip) for build in builds
+                       if re.fullmatch(named_board.takes, build.name))
+        if not builds:
+            return Refused("Nothing was written. The latest release of this firmware has no file "
+                           f"for {named_board.name}.", "no build", chip=chip)
     here = _for_chip(builds, chip, profile.images)
     if not here:
         source_only = (not builds and isinstance(profile.source, GithubRelease)
