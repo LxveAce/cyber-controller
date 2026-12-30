@@ -118,7 +118,7 @@ def bind(services):
             if not admitted:
                 abort(503, description="The app is closing.")
             try:
-                run = capture.start(call.user, adapter, expression)
+                run = capture.start(call.user, adapter, expression, stopped=call.stopped)
             except live_capture.Busy as error:
                 abort(409, description=str(error))
         return snapshot(call, run.status())

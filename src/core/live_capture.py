@@ -18,7 +18,8 @@ from secrets import token_hex
 from threading import Event, Lock, Thread
 from time import time
 
-from . import install
+from . import install, safety, stop_gate
+from .stop_order import Admission
 from .toolkit.classic_file import ClassicFile, ClassicHeader, ClassicRecord
 
 log = logging.getLogger(__name__)
@@ -535,7 +536,7 @@ class Captures:
         accounts = self.accounts()
         return _owner(accounts[0]) if len(accounts) == 1 and accounts[0] else None
 
-    def start(self, owner, adapter, expression):
+    def start(self, owner, adapter, expression, *, stopped: Admission | None = None):
         identity = _owner(owner)
         with self.lock:
             if self.closed or self.latest and self.latest.thread.is_alive():
@@ -544,8 +545,11 @@ class Captures:
                    for item in self.saved.values()) >= RUN_LIMIT:
                 raise Busy(f"Recording limit reached. Remove a saved run first ({RUN_LIMIT} max).")
             run = Run(owner, adapter, capture_filter(expression), self)
-            run.thread.start()
-            self.latest = run
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise Busy(safety.STOPPED_FIRST.format("packet capture"))
+                run.thread.start()
+                self.latest = run
             return run
 
     def status(self, owner):

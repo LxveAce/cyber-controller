@@ -585,6 +585,26 @@ def test_a_recording_asked_for_while_the_receiver_closes_leaves_no_file(heard):
     assert kept and held == files(heard) == kept
 
 
+# A packet capture.
+
+@way("packet capture")
+def packet_capture(request):
+    with packets.capture() as (client, _, service, _):
+        def ask():
+            desk = Bench(client, "capture-packets")
+            listing = desk.send(packets.LIST).result
+            adapter, = listing["interfaces"]
+            return pressed(desk, packets.START, interface=adapter["id"], label=adapter["label"],
+                           filter="udp", acknowledged=True, notice=listing["notice"],
+                           destination=listing["destination"])
+        yield Door(client, "packet capture", ask, service.running,
+                   lambda: (service.source.opened.copy(), sorted(service.root.rglob("*"))),
+                   "live_capture",
+                   lambda: pressed(Bench(client, "capture-packets"), packets.STOP, reviewed=False,
+                                   runId=service.latest.id),
+                   over=lambda: service.latest and service.latest.thread.join(WAIT))
+
+
 # Every door above.
 
 @pytest.fixture(params=DOORS)
