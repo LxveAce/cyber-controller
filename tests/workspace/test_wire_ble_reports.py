@@ -28,7 +28,7 @@ FIRST = "20250101-102030-abcd"
 SECOND = "20250101-102030-1234"
 WIFI = "20250101-102030-5678"
 NEWEST = {"offset": 0, "sort": "recent", "down": True}
-#: 1 January 2025 at 00:01 UTC.
+#: The minute the browser test stops its page clock at, so both sides give the same ages.
 NOW = 1735689660.0
 
 

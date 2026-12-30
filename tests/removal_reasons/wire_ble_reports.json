@@ -1,0 +1,11 @@
+{
+  "src/ui/web/workspace/handlers/wire_ble_reports.py": {
+    "_device": {
+      "reason": "WORKING_STATE",
+      "counts": {
+        "a slice kept": 1
+      },
+      "why": "The page draws a signal trace from a copy of the newest twelve readings of the last minute, and the live table keeps its own series."
+    }
+  }
+}

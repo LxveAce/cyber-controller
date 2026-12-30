@@ -73,6 +73,9 @@ async function openPage(t, simulated, role = "operator") {
   });
   await page.goto(origin + "/work/scan/ble");
   const panel = page.locator(".ble-page");
+  // Until the first read is drawn it could take a step meant for a later one, and the grid
+  // takes no key while it loads.
+  await panel.locator('[role="grid"][aria-label="BLE devices"][aria-busy="false"]').waitFor();
   return Object.assign(app, {panel, command,
     devices: panel.getByRole("grid", {name: "BLE devices"}),
     reports: panel.getByRole("grid", {name: "BLE scan reports"}),
