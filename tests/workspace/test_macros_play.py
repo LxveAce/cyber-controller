@@ -2,6 +2,7 @@
 
 import json
 import logging
+import threading
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -212,6 +213,91 @@ def test_a_board_that_came_back_after_the_review_gets_nothing(play):
         "X-Workspace-Decision": review.json["decision"], "X-Workspace-Confirm": "true"})
     assert reply.status_code in {403, 409} and reply.json["refused"] is True
     assert play.com7.wire == later.wire == []
+
+
+def as_the_older_route_starts(play, change):
+    """Run *change* once this page's own checks are done and before the older route's begin."""
+    route = play.app.view_functions["api_macros_run"]
+
+    def late(**given):
+        change()
+        return route(**given)
+    return patch.dict(play.app.view_functions, api_macros_run=late)
+
+
+@pytest.mark.parametrize("change,words", [
+    (lambda play: play.relink("COM7"), wire_macros.MOVED),
+    (lambda play: play.put("attack -t beacon -l"), wire_macros.STALE)])
+@pytest.mark.parametrize("when", ["accepted", "handed over"])
+def test_a_yes_covers_only_the_macro_and_the_connection_it_was_given_for(
+        play, change, words, when):
+    chosen = play.put("attack -t deauth")
+    if when == "accepted":
+        play.between_confirmation_and_send(lambda: change(play))
+        reply = play.ask("macros.playLab", chosen)
+    else:
+        with as_the_older_route_starts(play, lambda: change(play)):
+            reply = play.ask("macros.playLab", chosen)
+    assert (reply.state, reply.reason) == ("refused", words)
+    assert play.com7.wire == play.conns["COM7"].wire == []
+    assert play.runs().result["runs"] == []
+
+
+def test_a_harmless_macro_changed_as_it_is_handed_over_is_not_played(play):
+    play.settings(confirm=False, suppress=True)
+    chosen = play.put("scanap")
+    with as_the_older_route_starts(play, lambda: play.put("attack -t deauth")):
+        reply = play.ask("macros.play", chosen)
+    assert (reply.state, reply.reason) == ("refused", wire_macros.STALE)
+    assert play.com7.wire == []
+
+
+def test_a_step_read_as_worse_after_the_yes_is_not_played(play):
+    worse = {"danger": "illegal-tx", "asks": True}
+    chosen = play.put("attack -t deauth")
+    play.between_confirmation_and_send(lambda: play.app.extensions.update(
+        cc_command_reading=lambda *args, **kwargs: worse))
+    reply = play.ask("macros.playLab", chosen)
+    assert (reply.state, reply.reason) == ("refused", UNCLASSIFIED)
+    assert play.com7.wire == []
+
+
+def press_elsewhere(play, how):
+    """Press a stop as another request, so not on the thread of the one it overtakes."""
+    replies = []
+    stop = threading.Thread(target=lambda: replies.append(play.history.send(how)))
+    stop.start()
+    stop.join(5)
+    return replies[0]
+
+
+def test_a_stop_all_that_comes_before_the_play_is_looked_at_counts(play):
+    chosen = play.put("scanap")
+    limited, pressed = play.field.limited, []
+
+    def first_look():
+        if not pressed:
+            pressed.append(None)
+            pressed[0] = press_elsewhere(play, "stop-all")
+        return limited()
+
+    with patch.object(play.field, "limited", first_look):
+        reply = play.ask("macros.play", chosen)
+    assert pressed[0].status == 200
+    assert (reply.state, reply.reason) == ("refused", STOPPED_BEFORE_START)
+    assert "scanap\n" not in play.com7.wire
+
+
+@pytest.mark.parametrize("how", ["stop-all", "macros.stop"])
+def test_a_stop_that_overtakes_the_confirmed_play_keeps_it_from_starting(play, how):
+    chosen = play.put("attack -t deauth")
+    play.between_confirmation_and_send(lambda: pressed.append(press_elsewhere(play, how)))
+    pressed = []
+    reply = play.ask("macros.playLab", chosen)
+    assert pressed[0].status == 200
+    assert (reply.state, reply.reason) == ("refused", STOPPED_BEFORE_START)
+    assert not any("deauth" in line for line in play.com7.wire)
+    assert play.runs().result["runs"] == []
 
 
 def test_a_missing_value_is_named_and_nothing_plays(play):

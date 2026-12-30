@@ -9,11 +9,12 @@ route's ``confirm``.
 import json
 from dataclasses import dataclass, replace
 
-from flask import abort, current_app, make_response
+from flask import abort, current_app, g, make_response
 
 from src.core.command_secrets import lines_without_secrets
 from src.core.macro_recorder import (
     REMOVED_STEP_MESSAGE,
+    STOPPED_BEFORE_START,
     Macro,
     has_removed_step,
     macro_danger,
@@ -31,6 +32,8 @@ IDS = {(): "macros.play", ("lab-only",): "macros.playLab", ("illegal-tx",): "mac
 RANK = {(): 0, "change": 1, ("lab-only",): 2, ("illegal-tx",): 3}
 STALE = ("This macro was changed after you checked it. Nothing was sent. Reload the list and "
          "check it again.")
+MOVED = ("The board on this port was connected again after you checked the macro. Nothing was sent. "
+         "Check it again.")
 UNKNOWN = ("The app cannot tell whether the macro started. Open History and look at Runs before "
            "you play it again.")
 
@@ -42,6 +45,23 @@ class Plan:
     missing: list
     steps: list
     level: tuple | str
+
+
+class _AsReviewed:
+    """The stops of a play, as the older route asks for them: once it has read the macro and taken
+    the board's connection, and before it starts. That route takes neither the revision nor the
+    connection as a condition, so *check* compares both there, where neither can change any more
+    for this run."""
+
+    def __init__(self, stopped, check):
+        self._stopped = stopped
+        self._check = check
+
+    def on(self, port):
+        check, self._check = self._check, None
+        if check is not None:
+            check()
+        return self._stopped.on(port)
 
 
 def _inputs(text):
@@ -59,6 +79,17 @@ def _inputs(text):
 def bind(services):
     def recorder():
         return current_app.extensions["cc_macros"]
+
+    def admitted():
+        """This request's own stop of a macro. Taken the first time the request comes here, since
+        a stop may overtake it while it waits for its review to be checked."""
+        if "macro_playback" not in g:
+            g.macro_playback = recorder().admit()
+        return g.macro_playback
+
+    def connection(port):
+        hub = current_app.config.get("cc_hub")
+        return hub.broadcast.connection(port) if hub is not None else 0
 
     def board(call):
         port = call.request["port"]
@@ -105,22 +136,34 @@ def bind(services):
                 "steps": found.steps, "send": send, "missing": found.missing}
 
     def play(call):
-        # First, so a stop that comes while the macro is read keeps it from starting.
-        playback = recorder().admit()
+        playback = admitted()
+        # A STOP ALL that came before that admission is in the count taken as the request arrived.
+        if call.stopped():
+            abort(409, description=STOPPED_BEFORE_START)
+        port = call.request["port"]
+        seen = next((json.loads(item[6:])["connection"] for item in call.subjects
+                     if item.startswith("board:")), None) or connection(port)
         found = plan(call)
         if IDS[found.level] != call.command["id"]:
             abort(409, description=CHANGED_READING)
-        body = {"id": call.request["id"], "port": call.request["port"],
+
+        def check():
+            if connection(port) != seen:
+                abort(409, description=MOVED)
+            if _macro(call.request["id"])["entry"]["revision"] != call.request["revision"]:
+                abort(409, description=STALE)
+
+        body = {"id": call.request["id"], "port": port,
                 "variables": found.inputs, "speed": call.request["speed"]}
         if found.level:
             body["confirm"] = True
         response = fixed_view(current_app, "api_macros_run", "/api/macros/run",
                               body=json.dumps(body).encode(), playback=playback,
-                              stopped=call.stopped)
+                              stopped=_AsReviewed(call.stopped, check))
         data = response.get_json(silent=True)
         if isinstance(data, dict):
             if response.status_code == 202:
-                return {"kind": "macroStarted", "port": body["port"], "name": found.macro.name,
+                return {"kind": "macroStarted", "port": port, "name": found.macro.name,
                         "steps": len(found.steps)}
             if data.get("needs_confirm"):
                 abort(409, description=CHANGED_READING)
@@ -129,13 +172,13 @@ def bind(services):
         abort(make_response({"error": UNKNOWN, "interrupted": True}, 503))
 
     def classify(call):
+        admitted()
         level = label(plan(call).level)
         return set(level[:1]), set(level[1:])
 
     def subjects(call):
         request = call.request
-        hub = current_app.config.get("cc_hub")
-        number = hub.broadcast.connection(request["port"]) if hub is not None else 0
+        number = connection(request["port"])
         if not number:
             return ()
         # The record keeps these, and a plain digest would let a reader test a guess at a value.
