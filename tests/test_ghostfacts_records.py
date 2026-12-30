@@ -263,3 +263,54 @@ def test_each_row_is_published_once(route) -> None:
         (ApSeen, lines[3]), (BleSeen, lines[4]), (TextLine, lines[5])]
     assert place(got[0][0]) == (HOME_MAC, 1, 3)
     assert route.rows()[0]["extra"] == {"index": 3, "run": 1}
+
+
+STATION = ["[0] Station MAC: AA:BB:CC:DD:EE:F0,", "Station Vendor: Apple,",
+           "Associated AP: HomeNet,", f"AP BSSID: {HOME_MAC},", "AP Vendor: Espressif"]
+
+
+@pytest.mark.parametrize("command", ["scanap", "stopscan"])
+def test_a_station_after_the_boards_list_emptied_carries_no_number_until_it_is_listed_again(
+        command) -> None:
+    proto = GhostESPProtocol()
+    records(proto, *network(3))
+    echo(proto, command)
+    [before] = records(proto, *STATION)
+    records(proto, *network(5))
+    [after] = records(proto, *STATION)
+
+    assert "index" not in before.data
+    assert after.data["index"] == 5
+
+
+def test_a_station_read_before_the_echo_of_such_a_command_carries_no_number() -> None:
+    proto = GhostESPProtocol()
+    records(proto, *network(3))
+    proto.note_command("scanap")
+    [client] = records(proto, *STATION)
+    assert "index" not in client.data
+
+
+def test_a_station_of_a_network_only_the_list_before_held_carries_no_number() -> None:
+    proto = GhostESPProtocol()
+    records(proto, *network(0), *network(0, LAB_MAC))
+    [client] = records(proto, *STATION)
+    assert "index" not in client.data
+
+
+def numbers(route) -> dict:
+    return {row["mac"].upper(): row["extra"].get("index") for row in route.rows()}
+
+
+def test_a_command_that_empties_the_boards_list_takes_the_numbers_off_the_targets(route) -> None:
+    station = "AA:BB:CC:DD:EE:F0"
+    route.conn.feed(*network(3), *STATION)
+    assert numbers(route) == {HOME_MAC: 3, station: 3}
+
+    route.ingestor.note_command_writing(route.conn.port, "list -a")
+    assert numbers(route) == {HOME_MAC: 3, station: 3}
+    route.ingestor.note_command_writing(route.conn.port, "scanap")
+    assert numbers(route) == {HOME_MAC: None, station: None}
+
+    route.conn.feed("ghost> scanap", *network(5), *STATION)
+    assert numbers(route) == {HOME_MAC: 5, station: 5}

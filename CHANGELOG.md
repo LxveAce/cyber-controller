@@ -4,6 +4,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- On a GhostESP board, starting a scan, stopping one or restarting the board takes the old list numbers off its networks and their stations. Deauth AP and Deauth Client come back once the board lists the network again, so a number from an old scan is not sent.
 - On Windows, Devices > LoRa can list a USB LoRa radio and listen on it, given PyUSB, the libusb 1.0 library and the WinUSB driver. Setup installs only PyUSB. When a library is missing, the page says which. A radio is shown by name only when Windows gives one that clearly belongs to it.
 - Desktop Library can map a local WiGLE CSV or KML without saving a recording. Review WiGLE exports before saving a copy.
 - Reset settings in Preferences keeps upload keys, scanner boards, receiver corrections, LoRa names and the RuView connection. Check what changes before confirming, including encryption for new macros.

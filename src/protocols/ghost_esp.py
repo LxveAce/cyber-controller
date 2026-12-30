@@ -295,6 +295,11 @@ class GhostESPProtocol(BaseProtocol):
         comes back bare. An echo means a line of this text was written and a line of this text
         was read. It does not say that the board printed it: a name it prints can make the same
         whole line first, take the note, and the board's own echo is then read as any line."""
+        if self.restarts_list(command):
+            # The numbers known now are gone once the board reads the command, so a station
+            # printed before the echo is not given one. Its echo starts the new run.
+            with self._list_lock:
+                self._ap_positions.clear()
         words = " ".join(command.split())
         with self._notes_lock:
             self._notes = (self._notes + [words])[-_NOTES_KEPT:]
@@ -316,18 +321,25 @@ class GhostESPProtocol(BaseProtocol):
                 return True
         return False
 
+    def restarts_list(self, command: str) -> bool:
+        """Whether *command*, written to the board, empties or replaces its access point list. The
+        ingestor asks before the write and takes the old numbers off the port's targets."""
+        words = command.split(maxsplit=1)
+        return bool(words) and words[0].lower() in _EMPTIES_THE_LIST
+
     def reset_scan_index(self) -> None:
         """Forget where each AP sits in the device's list: the list was cleared (`clearlist -a`) or
         the device rebooted. What it lists next is a new run. Wired from the command sink; a
         UI-only Clear that never reaches the device must NOT call this."""
         with self._list_lock:
-            self._ap_positions.clear()
             self._start_run()
 
     def _start_run(self) -> None:
-        """Count one more run of the board's list. The caller holds the list's lock."""
+        """Count one more run of the board's list, in which no number is known yet. The caller
+        holds the list's lock."""
         self._run += 1
         self._numbered.clear()
+        self._ap_positions.clear()
 
     def _note_ap_position(self, address: Mac, number: int) -> int:
         """Note that the board lists *address* at *number*, and give the run that is in. A number
@@ -419,7 +431,7 @@ class GhostESPProtocol(BaseProtocol):
             return NamesFromTheAir.of(_SOURCE, text=line)
         if self._echoed(rest):
             self._record = None
-            if rest.split(maxsplit=1)[0].lower() in _EMPTIES_THE_LIST:
+            if self.restarts_list(rest):
                 with self._list_lock:
                     self._start_run()
             return CommandEchoed.of(_SOURCE, command=rest)
