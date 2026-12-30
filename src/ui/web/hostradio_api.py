@@ -168,11 +168,13 @@ def register(app, ctx):
             answer = wifi.sweep_now(adapter, stopped=stopped)
         return _result({k: v for k, v in answer.items() if k != "observations"})
 
+    admitted_on_arrival(app, "hostradio_ble", "stopped", lambda: ctx.admit())
+
     @app.route("/api/hostradio/ble", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def hostradio_ble():
+    def hostradio_ble(*, stopped=not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Host Bluetooth is controlled")
         action = gate_api.sent("action").get("action")
         if action not in ("on", "off"):
@@ -185,13 +187,15 @@ def register(app, ctx):
         if action == "off":
             return _result(ble.stop())
         with ctx.starting() as ready:
-            return _result(ble.start()) if ready else closing
+            return _result(ble.start(stopped=stopped)) if ready else closing
+
+    admitted_on_arrival(app, "hostradio_deepscan", "stopped", lambda: ctx.admit())
 
     @app.route("/api/hostradio/deepscan", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def hostradio_deepscan():
+    def hostradio_deepscan(*, stopped=not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Deep scan is controlled")
         data = gate_api.sent("action", "plan", "adapter")
         if data.get("action") != "stop" and (refused := gate_api.refusal()):
@@ -226,7 +230,7 @@ def register(app, ctx):
                 if a.get("external") is False
                 or (a["interface"] not in busy and name in ("auto", a["interface"]))
             ]
-            return _result(deep.start(plan, candidates))
+            return _result(deep.start(plan, candidates, stopped=stopped))
 
     @app.route("/api/hostradio/programs", methods=["POST"])
     @ctx.requires_auth

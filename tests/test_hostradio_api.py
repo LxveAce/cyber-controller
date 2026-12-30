@@ -90,7 +90,7 @@ def test_sweep_summary_and_bluetooth_controls(radios):
     ctx.starting = lambda: nullcontext(False)
     assert client.post("/api/hostradio/ble", json={"action": "on"}).status_code == 503
     assert client.post("/api/hostradio/ble", json={"action": "off"}).status_code == 200
-    ble.start.assert_called_once_with()
+    ble.start.assert_called_once_with(stopped=wifi.stopped)
     ble.stop.assert_called_once_with()
 
 
@@ -108,7 +108,8 @@ def test_deep_scan_uses_inventory_and_keeps_the_service_refusal(radios):
     deep.start.return_value = {"ok": False, "reason": "needs privilege"}
     result = client.post(url, json=start)
     assert result.status_code == 409 and result.json["reason"] == "needs privilege"
-    deep.start.assert_called_once_with("flock", wifi.adapters.return_value[:2])
+    deep.start.assert_called_once_with("flock", wifi.adapters.return_value[:2],
+                                       stopped=wifi.stopped)
     deep.stop.return_value = {"ok": True}
     assert client.post(url, json={"action": "stop"}).status_code == 200
     deep.stop.assert_called_once_with()

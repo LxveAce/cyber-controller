@@ -7,13 +7,14 @@ from contextlib import contextmanager
 from queue import Queue
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from src.core.sdr import calibration, discovery, runner, spectrum
 from src.core.sdr import owner as receivers
-from src.ui.web import sdr_listen_api
+from src.ui.web import hostradio_api, sdr_listen_api
+from tests.survey_rig import Radios
 from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
 from tests.workspace import test_parity_hardware_changes as changes
@@ -115,6 +116,7 @@ def web(radio, monkeypatch, tmp_path):  # noqa: F811
     client, ctx, owner, store = radio
     app = client.application
     sdr_listen_api.register(app, ctx)
+    hostradio_api.register(app, ctx)
     ran, landing = Queue(), []
     rig = SimpleNamespace(client=client, ctx=ctx, owner=owner, ran=ran, files=tmp_path,
                           land=lambda: landing.append(lambda: press(ctx)))
@@ -185,6 +187,47 @@ def test_a_stop_on_a_radio_page_answers_after_stop_all(web, what):
         assert stopped.json == {"ok": True, "file": None}
     else:
         assert stopped.json["state"] == "stopping"
+
+
+@pytest.fixture
+def host(web, monkeypatch):
+    """This computer's radios behind the same routes, with no adapter and no tool."""
+    radios = Radios(monkeypatch)
+    opened = AsyncMock()
+    monkeypatch.setattr("bleak.BleakScanner.start", opened)
+    web.ctx._services.update(radios.services(web.ctx))
+    web.ctx._attempted.update(web.ctx._services)
+    web.ctx.service("hostradio").adapters(refresh=True)
+    return web, radios, opened
+
+
+def test_host_bluetooth_is_refused_after_stop_all_and_goes_when_sent_again(host):
+    web, _, opened = host
+    bluetooth = web.ctx.service("host_ble")
+    web.land()
+    late = web.client.post("/api/hostradio/ble", json={"action": "on"})
+    assert (late.status_code, late.json["reason"]) == (409, sentence("Bluetooth scan"))
+    bluetooth._thread.join(WAIT)
+    assert not bluetooth.running() and not opened.called
+
+    assert web.client.post("/api/hostradio/ble", json={"action": "on"}).status_code == 200
+    assert bluetooth.running()
+    web.land()
+    assert web.client.post("/api/hostradio/ble", json={"action": "off"}).status_code == 200
+
+
+def test_deep_scan_is_refused_after_stop_all_and_goes_when_sent_again(host):
+    web, radios, _ = host
+    scan, start = web.ctx.service("deepscan"), {"action": "start", "adapter": "auto"}
+    web.land()
+    late = web.client.post("/api/hostradio/deepscan", json=start)
+    assert (late.status_code, late.json["reason"]) == (409, sentence("deep scan"))
+    assert not scan.running() and not scan.readers() and not radios.captures
+
+    again = web.client.post("/api/hostradio/deepscan", json=start)
+    assert again.status_code == 200 and scan.running() and radios.captures == 1, again.json
+    web.land()
+    assert web.client.post("/api/hostradio/deepscan", json={"action": "stop"}).status_code == 200
 
 
 @contextmanager
