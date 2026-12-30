@@ -81,7 +81,28 @@
   min-height: var(--control);
 }
 #workspace [data-stale] .ct-stops:not([hidden]) ~ .ct-scroll { opacity: 0.5; }
-#workspace .cc-table th button { width: 100%; text-align: inherit; border: 0; }
+#workspace .cc-table th button { width: calc(100% - 8px); text-align: inherit; border: 0; }
+#workspace .cc-table .ct-grip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+#workspace .cc-table .ct-grip::before {
+  content: "";
+  position: absolute;
+  top: 15%;
+  bottom: 15%;
+  right: 4px;
+  border-right: 3px double var(--secondary);
+}
+#workspace .cc-table .ct-grip:hover::before, #workspace .cc-table .ct-grip:active::before {
+  border-color: var(--focus);
+}
 #workspace .cc-table .ct-number { text-align: right; }
 #workspace .cc-table td input.ct-pick {
   width: 16px;

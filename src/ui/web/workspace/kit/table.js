@@ -89,9 +89,13 @@
     box.dataset.path = path;
     const line = add(box, "div", null, "ct-line");
     const pick = add(line, "button", "Pick rows"), copy = add(line, "button"), csv = add(line, "button");
-    pick.type = copy.type = csv.type = "button";
+    const resetWidths = add(line, "button", "Reset widths");
+    pick.type = copy.type = csv.type = resetWidths.type = "button";
+    resetWidths.hidden = true;
     pick.setAttribute("aria-pressed", "false");
     const picked = new Set();
+    const manual = new Map();
+    let ch, drag;
     let picking = false;
     const firstField = columns.find(exportable);
     const views = columns.filter(field => sortable(field) && field.of.shown?.view).length;
@@ -228,6 +232,28 @@
       copied(picked.size);
     }, true);
 
+    resetWidths.onclick = () => {
+      const focused = doc.activeElement === resetWidths;
+      manual.clear();
+      widths = [];
+      remeasure();
+      if (focused) (port.hidden ? filter : heads.find(button => !button.tabIndex))?.focus({preventScroll: true});
+    };
+    const padding = field => (field === fields[0] ? 6 : 16) + (picking && field === firstField ? 20 : 0);
+    function resize(field, width) {
+      manual.set(field.name, Math.max(4 * ch + padding(field), width));
+      remeasure();
+    }
+    function endDrag(cancel) {
+      const {field, grip, pointerId, previous} = drag;
+      drag = null;
+      if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId);
+      if (cancel) {
+        if (previous == null) manual.delete(field.name);
+        else manual.set(field.name, previous);
+        remeasure();
+      }
+    }
     const layout = fields.map(field => ({field, th: add(head, "th"), col: add(group, "col")}));
     for (const {field, th} of layout) {
       th.scope = "col";
@@ -236,6 +262,23 @@
       if (!sortable(field)) { th.textContent = th.title; continue; }
       const button = add(th, "button", th.title);
       button.type = "button";
+      button.setAttribute("aria-description", "Shift+Left narrows this column. Shift+Right widens it.");
+      button.setAttribute("aria-keyshortcuts", "Shift+ArrowLeft Shift+ArrowRight");
+      const grip = add(th, "span", null, "ct-grip");
+      grip.title = "Drag to resize " + th.title;
+      grip.onpointerdown = event => {
+        if (drag || event.button !== 0) return;
+        event.preventDefault();
+        grip.setPointerCapture(event.pointerId);
+        drag = {field, grip, pointerId: event.pointerId, x: event.clientX,
+          width: th.getBoundingClientRect().width, previous: manual.get(field.name)};
+      };
+      grip.onpointermove = event => {
+        if (drag?.pointerId === event.pointerId) resize(field, drag.width + event.clientX - drag.x);
+      };
+      grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = event => {
+        if (drag?.pointerId === event.pointerId) endDrag(event.type !== "pointerup");
+      };
       button.tabIndex = heads.length ? -1 : 0;
       heads.push(button);
       add(button, "span").setAttribute("aria-hidden", "true");
@@ -296,9 +339,21 @@
       // CSS lays out the captions in the body's font. Virtual scrolling needs the resulting row height.
       sample.style.font = win.getComputedStyle(body).font;
       sample.style.width = (port.clientWidth || box.clientWidth) + "px";
-      const mark = picking ? fields.indexOf(firstField) : -1;
-      name.style.width = press === 0 ? "0" : "calc(" + (sizes[0] || 0) + "ch + " + (mark === 0 ? 26 : 6) + "px)";
-      sample.style.setProperty("--ct-min", press === 0 ? "0px" : "calc(" + Math.min(12, sizes[0] || 0) + "ch + 6px)");
+      ch = gap.getBoundingClientRect().width / 8;
+      resetWidths.hidden = !manual.size;
+      const first = fields[0];
+      let firstWidth = 0, minimum = 0;
+      if (first && press !== 0) {
+        const extra = padding(first);
+        firstWidth = sizes[0] * ch + extra;
+        minimum = Math.min(12, sizes[0]) * ch + extra;
+        if (manual.has(first.name)) {
+          const limit = fields.length > 1 ? sample.clientWidth - 8 * ch : Infinity;
+          firstWidth = minimum = Math.max(4 * ch + extra, Math.min(manual.get(first.name), limit));
+        }
+      }
+      name.style.width = firstWidth + "px";
+      sample.style.setProperty("--ct-min", minimum + "px");
       buttons.replaceChildren();
       for (const field of available) {
         let longest = "";
@@ -308,11 +363,13 @@
         }
         add(buttons, "span", longest || field.name);
       }
-      const ch = gap.getBoundingClientRect().width / 8;
-      sizes.forEach((width, i) => { sizes[i] = Math.ceil(width * ch) + 16; });
-      if (mark > 0) sizes[mark] += 20;
+      sizes.forEach((width, i) => {
+        const requested = manual.get(fields[i].name);
+        const extra = i ? padding(fields[i]) : 16;
+        sizes[i] = requested == null ? Math.ceil(width * ch) + extra : Math.max(requested, 4 * ch + extra);
+      });
       height = Math.max(density(), buttons.offsetHeight + 1);
-      if (sizes.length && press !== 0) sizes[0] = Math.ceil(name.getBoundingClientRect().width);
+      if (sizes.length && press !== 0) sizes[0] = name.getBoundingClientRect().width;
       const pressRoom = sample.clientWidth - (press > 0 ? sizes[0] + 8 * ch : 0);
       if (available.length) {
         sizes[press] = Math.max(Math.ceil(buttons.getBoundingClientRect().width) + 6,
@@ -454,9 +511,9 @@
 
     const room = () => port.clientHeight || 25 * height;
     const into = (index, top) => Math.max((index + 2) * height - room(), Math.min(top, index * height));
-    function display(hold, reset = false) {
+    function display(hold, reset = false, offset = port.scrollTop) {
       const focus = focusRow(), old = displayed;
-      const first = Math.floor(port.scrollTop / height);
+      const first = Math.floor(offset / height);
       if (hold) {
         const pending = new Map(ordered.map(entry => [entry.id, entry]));
         displayed = old.map(entry => {
@@ -482,7 +539,7 @@
       empty.hidden = !!displayed.length;
       empty.textContent = filter.value.trim() ? "No row matches." : data.empty || "None.";
       filter.hidden = !data.rows.length && !filter.value && doc.activeElement !== filter;
-      let top = reset ? 0 : port.scrollTop;
+      let top = reset ? 0 : offset;
       if (top && old[first]) {
         const index = displayed.findIndex(entry => entry.id === old[first].id);
         if (index >= 0) top += (index - first) * height;
@@ -501,7 +558,7 @@
         (drawn.get(active) || filter).focus();
       }
     }
-    function arrange({changed, reset = false, reply = false}) {
+    function arrange({changed, reset = false, reply = false, offset = port.scrollTop}) {
       const ids = new Map(), byRow = new Map();
       data.rows.forEach((row, i) => {
         let id = row.id == null ? i : "id:" + row.id;
@@ -525,11 +582,11 @@
         for (const entry of keep) picked.add(entry.id);
       }
       if (changed) {
-        const first = Math.floor(port.scrollTop / height);
-        const end = Math.ceil((port.scrollTop + room()) / height) - 1;
+        const first = Math.floor(offset / height);
+        const end = Math.ceil((offset + room()) / height) - 1;
         reset = !displayed.slice(first, end).some(entry => entry.row.id != null && ids.has(entry.id));
       }
-      display(!reset && (holding() || held), reset);
+      display(!reset && (holding() || held), reset, offset);
     }
     function apply(typing) {
       win.clearTimeout(pending);
@@ -595,8 +652,11 @@
       const step = key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : 0;
       if (e.ctrlKey && key.toLowerCase() === "f") { filter.hidden = false; filter.focus(); }
       else if (key === "Escape" && filter.value) { filter.value = ""; apply(false); }
-      else if (h >= 0 && step) across(h, step);
-      else if (tr) {
+      else if (h >= 0 && step) {
+        const th = heads[h].parentNode;
+        if (e.shiftKey) resize(fields[th.cellIndex], th.getBoundingClientRect().width + step * ch);
+        else across(h, step);
+      } else if (tr) {
         const at = displayed.indexOf(tr.entry), last = displayed.length - 1;
         const size = Math.max(1, Math.floor(port.clientHeight / height) - 1);
         const to = {Home: 0, End: last, ArrowDown: at + 1, ArrowUp: at - 1,
@@ -628,6 +688,7 @@
     observer.observe(label);
     return {state, tell, live: bound?.live, update(next) {
       const changed = data && data.part !== next.part;
+      const top = data ? port.scrollTop / height : 0;
       feedback.textContent = "";
       if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
@@ -635,8 +696,10 @@
       bound?.live(next.rows, next.rows.length < (next.all ?? next.found));
       grid.removeAttribute("aria-busy");
       measure();
-      arrange({changed, reply: true});
+      arrange({changed, reply: true, offset: top * height});
     }, destroy() {
+      if (drag) endDrag(false);
+      manual.clear();
       data = null;
       picking = false;
       picked.clear();
