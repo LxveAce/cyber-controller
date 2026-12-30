@@ -485,10 +485,10 @@ def test_refused_attach_leaves_no_writer_or_history(tmp_path, kind):
         attach = session.attach
         attempts = []
 
-        def change(writer, stream):
+        def change(writer, stream, **asked):
             attempts.append(writer)
             desk.audio.tune(run, NEW)
-            attach(writer, stream)
+            attach(writer, stream, **asked)
 
         with patch.object(session, "attach", change):
             assert desk.send(command, data, review.json["decision"]).status_code == 409

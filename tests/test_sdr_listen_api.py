@@ -77,7 +77,7 @@ def test_listen_tune_read_and_record(panel):
     service.record.return_value = "a" * 32
     started = client.post(url + "/record", json={"on": True, "acknowledged": True})
     assert started.status_code == 200 and started.json["record"] == service.record.return_value
-    service.record.assert_called_once_with("job", True)
+    service.record.assert_called_once_with("job", True, stopped=service.stopped)
     service.status.return_value = {"released": True}
     assert client.post(url + "/stop").status_code == 200
     service.stop.assert_called_once_with("job")

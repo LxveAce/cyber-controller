@@ -13,6 +13,7 @@ from src.core import install, local_paths
 from src.core.field import files
 from src.core.firmware_artifact import _publish_no_replace
 from src.core.sdr import recordings
+from src.core.sdr.owner import Overtaken
 
 from .wire_listen_live import require_acknowledged
 
@@ -154,11 +155,11 @@ class RecordingIndex:
     lock: Lock = field(default_factory=Lock)
     writers: dict[str, SessionWriter] = field(default_factory=dict)
 
-    def attach(self, session, writer, stream):
+    def attach(self, session, writer, stream, *, stopped=None):
         with self.lock:
             self.writers[writer.record] = writer
             try:
-                session.attach(writer, stream)
+                session.attach(writer, stream, stopped=stopped)
             except BaseException:
                 del self.writers[writer.record]
                 raise
@@ -267,8 +268,8 @@ def bind(services):
             if not admitted:
                 abort(503, description="The app is closing.")
             try:
-                index.attach(session, writer, stream)
-            except ValueError as error:
+                index.attach(session, writer, stream, stopped=call.stopped)
+            except (ValueError, Overtaken) as error:
                 abort(409, description=str(error))
         return report(run, writer.record, "Recording started.")
 

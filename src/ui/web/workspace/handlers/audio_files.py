@@ -12,6 +12,7 @@ from flask import abort
 
 from src.core.field import files
 from src.core.sdr import recordings
+from src.core.sdr.owner import Overtaken
 
 from .parity_audio_recording import (
     KEY,
@@ -261,8 +262,8 @@ def bind(services):
                 abort(503, description="The app is closing.")
             with lock:
                 try:
-                    index.attach(session, writer, stream)
-                except ValueError as error:
+                    index.attach(session, writer, stream, stopped=call.stopped)
+                except (ValueError, Overtaken) as error:
                     abort(409, description=str(error))
                 active[writer.record] = writer
         return report(run)

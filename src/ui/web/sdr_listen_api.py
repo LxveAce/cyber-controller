@@ -196,11 +196,13 @@ def register(app, ctx):
             service.set_squelch(id, data["squelch"])
         return {"ok": True, "file": file} if "freq_hz" in data else {"ok": True}
 
+    admitted_on_arrival(app, "sdr_listen_record", "stopped", lambda: ctx.admit())
+
     @app.route("/api/sdr/listen/<id>/record", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_errors
-    def sdr_listen_record(id):
+    def sdr_listen_record(id, *, stopped=not_admitted):
         """Omitting record preserves the older command to finish whichever take is current."""
         data = _body("on", "acknowledged", "record")
         on = codec.boolean(data.get("on"))
@@ -212,7 +214,7 @@ def register(app, ctx):
             state = service.status(id)
             return {"message": unacknowledged(state["freq_hz"], state["mode"])}, 403
         if on:
-            return {"ok": True, "record": service.record(id, True)}
+            return {"ok": True, "record": service.record(id, True, stopped=stopped)}
         if "record" in data:
             if not data["record"]:
                 return {"message": "Choose the current recording before stopping it."}, 409

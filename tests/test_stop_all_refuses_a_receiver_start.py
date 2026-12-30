@@ -3,7 +3,7 @@
 import struct
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from queue import Queue
 from threading import Event
 from types import SimpleNamespace
@@ -11,12 +11,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.core.sdr import calibration, discovery, runner, spectrum
+from src.core.sdr import calibration, discovery, recordings, runner, spectrum
 from src.core.sdr import owner as receivers
 from src.ui.web import hostradio_api, sdr_listen_api
 from tests.survey_rig import Radios
 from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
+from tests.workspace import test_audio_files as logged_audio
+from tests.workspace import test_parity_audio_recording as session_audio
 from tests.workspace import test_parity_hardware_changes as changes
 from tests.workspace import test_receiver_checks as checks
 from tests.workspace import test_wire_listen_live as listening
@@ -230,9 +232,67 @@ def test_deep_scan_is_refused_after_stop_all_and_goes_when_sent_again(host):
     assert web.client.post("/api/hostradio/deepscan", json={"action": "stop"}).status_code == 200
 
 
+@pytest.fixture
+def session(web):
+    """A listening session that hears audio, and the address its recording is asked for at."""
+    web.job = web.client.post(LISTEN, json=STARTS["listening session"][1]).json["id"]
+    web.ran.get(timeout=WAIT)
+    web.record = lambda **body: web.client.post(f"{LISTEN}/{web.job}/record", json=body)
+    web.library = web.files / "recordings"
+    return web
+
+
+def deaf(ctx):
+    """The services have not heard of the press yet, so the session still runs."""
+    return patch.multiple(ctx.service("listen"), cancel_all=lambda: None), patch.object(
+        ctx.service("receiver_owner"), "cancel_all")
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_recording_is_refused_after_stop_all(session, told):
+    on = dict(on=True, acknowledged=True)
+    listen, owner = deaf(session.ctx)
+    session.land()
+    with nullcontext() if told else listen, nullcontext() if told else owner:
+        late = session.record(**on)
+    assert (late.status_code, late.json) == (409, {"message": sentence("recording")})
+    snapshot = session.ctx.service("listen").snapshot(session.job)
+    assert snapshot.record is None and snapshot.last_file is None and not session.library.exists()
+    if told:
+        return
+
+    session.feed(TONE)
+    record = session.record(**on).json["record"]
+    session.land()
+    with listen, owner:
+        assert session.record(**on).json == {"ok": True, "record": record}
+    session.land()
+    ended = session.record(on=False)
+    assert (ended.status_code, ended.json) == (200, {"ok": True})
+
+
+def test_a_recording_that_meets_stop_all_at_its_writer_leaves_no_file(session, monkeypatch):
+    listen, service = session.ctx.service("listen"), session.ctx
+    make, made = recordings.Writer, []
+
+    def writer(*args):
+        made.append(make(*args))
+        with deaf(service)[0], deaf(service)[1]:
+            press(service)
+        return made[0]
+
+    monkeypatch.setattr(recordings, "Writer", writer)
+    session.feed(TONE)
+    with pytest.raises(receivers.Overtaken, match="this recording could start"):
+        listen.record(session.job, True, stopped=service.admit())
+    assert made[0]._thread.ident is None and listen.snapshot(session.job).record is None
+    assert list(session.library.iterdir()) == []
+
+
 @contextmanager
-def overtaken(field):
-    """STOP ALL is pressed right after the place of each request is taken."""
+def overtaken(field, *, told=True):
+    """STOP ALL is pressed right after the place of each request is taken. Without *told*, the
+    services have not heard of it when the request goes on."""
     admit = field.admit
 
     def then_press():
@@ -240,7 +300,8 @@ def overtaken(field):
         press(field)
         return place
 
-    with patch.object(field, "admit", then_press):
+    listen, owner = (nullcontext(), nullcontext()) if told else deaf(field)
+    with patch.object(field, "admit", then_press), listen, owner:
         yield
 
 
@@ -315,3 +376,24 @@ def test_a_receiver_checked_again_after_a_change_is_refused_after_stop_all():
         assert not desk.capture.called and not desk.owner.leases()
         assert bench.send(changes.COMMAND, receiver=first).state == "done"
         desk.capture.assert_called_once()
+
+
+@pytest.mark.parametrize("command,rows,finish", [
+    (session_audio.BEGIN, "rows", session_audio.END),
+    (logged_audio.BEGIN, "logs", logged_audio.END)])
+def test_listen_refuses_a_recording_after_stop_all(tmp_path, command, rows, finish):
+    with session_audio.desktop(tmp_path) as desk:
+        run, hz = listening.start(desk), 99_500_000
+        request = dict(runId=run, freq_hz=hz) | listening.acknowledged(hz, "wfm")
+        with overtaken(desk.field, told=False):
+            desk.stream.feed(session_audio.PCM)
+            late = confirmed(desk.send, command, request)
+        assert (late.status_code, late.json.get("error")) == (409, sentence("recording"))
+        assert desk.audio.snapshot(run).record is None and desk.stream.session.writer is None
+        assert not [path for path in tmp_path.rglob("*") if path.is_file()]
+
+        desk.stream.feed(session_audio.PCM)
+        row, = confirmed(desk.send, command, request).json["result"][rows]
+        with overtaken(desk.field, told=False):
+            ended = desk.send(finish, dict(runId=run, record=row["record"]))
+        assert ended.status_code == 200, ended.json

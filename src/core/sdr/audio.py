@@ -10,9 +10,11 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from typing import Literal
 
+from src.core import safety
 from src.core.field import codec, files
 
 from . import calibration, discovery, programs, recordings, runner
+from .owner import Overtaken
 from .recordings import RATE, FileResult
 
 logger = logging.getLogger(__name__)
@@ -222,7 +224,11 @@ class _Session:
             self._revision = self.revision + 1
             self.writer = None
 
-    def ready(self):
+    def ready(self, *, stopped=None):
+        # Asked before anything else: a session that STOP ALL has already ended would otherwise
+        # say only that listening ended.
+        if stopped is not None and stopped():
+            raise Overtaken(safety.STOPPED_FIRST.format("recording"))
         self.active()
         self.collect()
         if self.writer or self.reserved:
@@ -231,9 +237,9 @@ class _Session:
             raise ValueError("Wait for receiver audio before recording.")
         return self.stream
 
-    def attach(self, writer, stream) -> None:
+    def attach(self, writer, stream, *, stopped=None) -> None:
         with self.lock:
-            if self.ready() is not stream:
+            if self.ready(stopped=stopped) is not stream:
                 raise ValueError("The listening session changed.")
             self.writer = writer
             writer.stream = stream
@@ -481,7 +487,7 @@ class ListenService:
                 raise ValueError(session.stream.failure or "Listening has ended.")
             return data
 
-    def record(self, id, on, *, record=None):
+    def record(self, id, on, *, record=None, stopped=None):
         """Return the started take's ID. Omitting the ID on Stop targets the current take."""
         codec.boolean(on)
         session = self._get(id)
@@ -493,9 +499,9 @@ class ListenService:
             if session.writer and not session.writer.closing:
                 session.active()
                 return session.writer.record
-            stream = session.ready()
+            stream = session.ready(stopped=stopped)
         writer = recordings.Writer(stream.frequency, session.mode)
-        session.attach(writer, stream)
+        session.attach(writer, stream, stopped=stopped)
         return writer.record
 
     def status(self, id) -> dict:
