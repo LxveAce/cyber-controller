@@ -135,6 +135,7 @@ class BroadcastPlan:
     #: When the action was asked for. A board stopped since gets no line of it. A STOP ALL that
     #: holds one has taken its place among the stops already.
     admission: Admission | None = field(default=None, repr=False, compare=False)
+    would: dict[str, str] = field(default_factory=dict)
 
     @property
     def worst_danger(self) -> str:
@@ -260,10 +261,9 @@ UNPROVEN_STOP = ("STOP ALL sent {port} the stop line of {firmware}, the firmware
                  "remembered for it. The app has no proof that the board runs {firmware} now, "
                  "so the board may not have taken that line and may still be transmitting.")
 STOP_ALL_NOT_SENT = ("STOP ALL sent this board nothing. The board may still be transmitting.")
-#: Why STOP ALL leaves out an LxveNode. Whether the base passes a typed line on to the board
-#: behind it is not read, so the far board's stop is not sent through it: a person types it.
-NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL was "
-                    "NOT sent to the board behind it.")
+# A separate link can get its own stop over the same wire.
+NODE_NOT_STOPPED = ("{port} is an LxveNode, which has nothing of its own to stop. STOP ALL typed "
+                    "nothing into {port} for a board behind it.")
 TYPE_THE_STOP = (" To stop that board, type {lines} in {port}'s terminal. The app does not take "
                  "its word that it stopped, so what the app shows of it stays: check the board "
                  "itself.")
@@ -272,6 +272,27 @@ TYPE_THE_STOP = (" To stop that board, type {lines} in {port}'s terminal. The ap
 #: STOP ALL first waits as long again for a port that another action holds.
 WAIT_SECONDS = 10.0
 ANSWER_SECONDS = 2.0
+
+STOP_PLAN_KINDS = ("try", "held", KIND_OWED, "changed", KIND_UNSUPPORTED, KIND_BEHIND_NODE,
+                   KIND_AT_GATE, KIND_FIRMWARE_UNKNOWN, KIND_FLASHING, KIND_NOT_CONNECTED)
+STOP_PLAN_NOTE = (
+    "What the app would try if STOP ALL were pressed now, read at one moment. If another "
+    f"action holds a port at the press, STOP ALL waits up to {WAIT_SECONDS:g} seconds for it; "
+    "after that the stop is left owed for the port, or the result says it did not go. The app "
+    "sends lines and cannot tell whether a board stops. This lists boards only: STOP ALL for "
+    "every board also asks this app's own work to stop.")
+
+
+@dataclass(frozen=True)
+class StopPlanRow:
+    port: str
+    firmware: str
+    kind: str
+    earlier: str
+    firmware_chosen: bool
+    firmware_unproven: bool
+    words: str
+
 
 #: A board's status in a broadcast, by what became of its lines (``action_resolver.send_held``).
 _STATUS = {"sent": BroadcastStatus.SENT, "refused": BroadcastStatus.FAILED,
@@ -522,10 +543,63 @@ class BroadcastEngine:
                 plan.skipped.append((port, fw, "not connected"))
                 plan.kinds[port] = KIND_NOT_CONNECTED
                 if verb is BroadcastVerb.STOP_ALL:
+                    plan.would[port] = (f"{port} has no live connection. "
+                                        "STOP ALL would send it nothing.")
                     plan.confidence[port] = {
                         "firmware_chosen": bool(getattr(dev, "firmware_forced", False)),
                         "firmware_unproven": True}
         return plan
+
+    def stop_rows(self, plan: BroadcastPlan) -> tuple[StopPlanRow, ...]:
+        """Describe a new press separately from any earlier stop for the same connection."""
+        from src.protocols import PROTOCOL_DISPLAY_NAMES
+
+        if plan.action.verb is not BroadcastVerb.STOP_ALL:
+            raise ValueError("A stop plan requires STOP ALL")
+        active = {(stop["port"], stop["owed_id"]): stop["state"]
+                  for stop in self._dm.owed_stops() if stop["state"] in ("owed", "sending")}
+        rows: dict[str, StopPlanRow] = {}
+
+        def add(port: str, firmware: str, kind: str, earlier: str) -> None:
+            words = plan.would[port]
+            confidence = plan.confidence[port]
+            if kind == "changed":
+                words = (f"{port}: an earlier STOP ALL for it ended while the plan was read. "
+                         "Read the plan again.")
+            elif kind in ("try", KIND_OWED):
+                if earlier == "sending":
+                    words = (f"{port}: an earlier STOP ALL is going out to this board now. "
+                             "A new press would send it nothing more.")
+                name = PROTOCOL_DISPLAY_NAMES.get(firmware, firmware)
+                if confidence["firmware_chosen"]:
+                    words += f" You chose {name}"
+                    if confidence["firmware_unproven"]:
+                        words += "; the board has not proved it"
+                    words += "."
+                elif confidence["firmware_unproven"]:
+                    words += f" The app remembered {name}; the board has not proved it."
+            elif earlier == "owed":
+                words += " An earlier STOP ALL still waits for this port."
+            elif earlier == "sending":
+                words += " An earlier STOP ALL is going out to it now."
+            rows[port] = StopPlanRow(port, firmware, kind, earlier, **confidence, words=words)
+
+        for board in plan.concrete:
+            port = board.port
+            earlier = active.get((port, plan.pending.get(port)), "none")
+            if port in plan.pending:
+                kind = KIND_OWED if earlier != "none" else "changed"
+            else:
+                kind = "held" if board.doubt else "try"
+            add(port, board.firmware, kind, earlier)
+        for port, firmware, _ in plan.skipped:
+            if port in rows:
+                continue
+            bound = self._dm.bind(port)
+            pending = self._dm.pending_stop_id(port, bound) if bound is not None else None
+            add(port, "" if firmware == "(unknown)" else firmware, plan.kinds[port],
+                active.get((port, pending), "none"))
+        return tuple(rows.values())
 
     def plan_for_port(self, port: str, verb: BroadcastVerb) -> BroadcastPlan:
         return self.plan(verb, ports=[port])
@@ -562,8 +636,9 @@ class BroadcastEngine:
         fw = (getattr(device, "firmware", "") or "").strip()
         port = getattr(device, "port", "?")
 
-        def skipped(reason: str, kind: str) -> None:
+        def skipped(reason: str, kind: str, would: str) -> None:
             if verb is BroadcastVerb.STOP_ALL:
+                plan.would[port] = would
                 if getattr(device, "firmware_forced", False):
                     note = (CHOSEN_STOP_IDENTIFIED
                             if self._dm.port_state(port) is PortState.IDENTIFIED else CHOSEN_STOP)
@@ -583,30 +658,58 @@ class BroadcastEngine:
             from src.core.device_manager import RELAY_STOP_HELD
             plan.skipped.append((port, fw or "(unknown)", RELAY_STOP_HELD.format(port=port)))
             plan.kinds[port] = KIND_BEHIND_NODE
+            plan.would[port] = (f"{port}: STOP ALL would not be sent to the board behind it. "
+                                "Use the board itself to stop it.")
             return
         doubt = () if gate is None else gate.doubt
         why, kind = self._untouchable(port, binding, gate is not None and not (
             verb is BroadcastVerb.STOP_ALL and doubt))
         if why:
-            skipped(why, kind)
+            reason = {
+                KIND_FLASHING: f"{port}: a flash holds this port.",
+                KIND_AT_GATE: f"{port} waits at its Dead Man's Switch prompt.",
+                KIND_NOT_CONNECTED: f"{port} has no live connection.",
+            }[kind]
+            skipped(why, kind, reason + " STOP ALL would send it nothing.")
             return
         if not fw:
-            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN)
+            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN,
+                    f"{port}: the app has no firmware name for this board. "
+                    "STOP ALL would send it nothing.")
             return
         mod, row = broadcast_capability(fw, verb)
         if not mod:
-            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN)
+            skipped("firmware unknown", KIND_FIRMWARE_UNKNOWN,
+                    f"{port}: the app does not know the firmware name {fw}. "
+                    "STOP ALL would send it nothing.")
             return
         if row is None:
             skipped(*_unsupported(device, verb))
             return
+        pre, cmd = row
+        board = _concrete(plan.action, port, fw, tuple(pre), cmd, binding, number, doubt)
+        plan.concrete.append(board)
         if verb is BroadcastVerb.STOP_ALL and binding is not None:
+            from src.protocols import PROTOCOL_DISPLAY_NAMES
+
             pending = self._dm.pending_stop_id(port, binding)
             if pending is not None:
                 plan.pending[port] = pending
-        pre, cmd = row
-        plan.concrete.append(_concrete(plan.action, port, fw, tuple(pre), cmd, binding, number,
-                                       doubt))
+                words = (f"{port}: an earlier STOP ALL still waits for this port. "
+                         "A new press would send it nothing more.")
+                pick = waiting_stop_sends(self._dm, port, fw)
+                if pick is not None:
+                    whose, lines = pick
+                    name = PROTOCOL_DISPLAY_NAMES.get(whose, whose)
+                    words += (" By the name the board has now, the earlier one would send "
+                              f"{only_stop_of(name, lines)} when the port is free.")
+            elif doubt:
+                words = (f"{port}: the app cannot tell whether this board waits at its Dead Man's "
+                         "Switch prompt. STOP ALL would send it nothing.")
+            else:
+                name = PROTOCOL_DISPLAY_NAMES.get(fw, fw)
+                words = f"{port}: STOP ALL would try {stop_of(name, board.lines)}."
+            plan.would[port] = words
 
     def _untouchable(self, port: str, binding: ConnectionBinding | None,
                      at_gate: bool) -> tuple[str, str]:
@@ -919,21 +1022,26 @@ class BroadcastEngine:
                 log.debug("broadcast bus publish failed", exc_info=True)
 
 
-def _unsupported(device: Any, verb: BroadcastVerb) -> tuple[str, str]:
-    """Why *device*, whose firmware has no line for *verb*, is left out, and the kind of that
-    reason. STOP ALL says of an LxveNode that it did not reach the board behind it, and the
-    lines that stop that board's firmware, when a person named one that has them."""
-    from src.protocols import get_protocol_module, resolve_protocol_name
-    if (verb is not BroadcastVerb.STOP_ALL or resolve_protocol_name(device.firmware) != "lxvenode"
-            or device.firmware_forced):
-        return UNSUPPORTED, KIND_UNSUPPORTED
+def _unsupported(device: Any, verb: BroadcastVerb) -> tuple[str, str, str]:
+    """The receipt, kind and preview for a board with no line for this intent."""
+    from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol_module, resolve_protocol_name
+    if verb is not BroadcastVerb.STOP_ALL:
+        return UNSUPPORTED, KIND_UNSUPPORTED, ""
+    fw = device.firmware.strip()
+    if resolve_protocol_name(fw) != "lxvenode" or device.firmware_forced:
+        name = PROTOCOL_DISPLAY_NAMES.get(fw, fw)
+        return (UNSUPPORTED, KIND_UNSUPPORTED, f"{device.port}: the app has no STOP ALL line "
+                f"for {name}. STOP ALL would send it nothing.")
     words = NODE_NOT_STOPPED.format(port=device.port)
+    would = (f"{device.port} is an LxveNode, which has nothing of its own to stop. "
+             "STOP ALL would type nothing into it for a board behind it.")
     row = getattr(get_protocol_module(device.relays), "BROADCAST_CAPABILITIES", {}).get(verb)
-    if row is None:
-        return words, KIND_BEHIND_NODE
-    pre, command = row
-    lines = ", then ".join(map(as_shown, (*pre, command)))
-    return words + TYPE_THE_STOP.format(lines=lines, port=device.port), KIND_BEHIND_NODE
+    if row is not None:
+        pre, command = row
+        lines = ", then ".join(map(as_shown, (*pre, command)))
+        words += TYPE_THE_STOP.format(lines=lines, port=device.port)
+        would += f" To stop that board, type {lines} in {device.port}'s terminal."
+    return words, KIND_BEHIND_NODE, would
 
 
 def _concrete(action: BroadcastAction, port: str, firmware: str, pre: tuple[str, ...],

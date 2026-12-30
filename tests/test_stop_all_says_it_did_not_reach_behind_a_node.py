@@ -14,8 +14,8 @@ from tests.test_target_action_run import Bench
 from tests.test_web_broadcast_intents import NONE_READY, send, ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
-NOT_SENT = ("COM9 is an LxveNode, which has nothing of its own to stop. STOP ALL was NOT sent "
-            "to the board behind it.")
+NOT_SENT = ("COM9 is an LxveNode, which has nothing of its own to stop. STOP ALL typed "
+            "nothing into COM9 for a board behind it.")
 SKIPPED = " STOP ALL sent this board nothing. The board may still be transmitting."
 # Typing a stop gives the app no evidence that the board behind the node stopped.
 NOT_TAKEN = (" The app does not take its word that it stopped, so what the app shows of it "

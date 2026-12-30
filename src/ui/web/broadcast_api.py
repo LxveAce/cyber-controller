@@ -385,6 +385,11 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     @app.route("/api/broadcast/intents")
     @requires_auth
     def api_broadcast_intents():
+        from src.core.broadcast import STOP_PLAN_NOTE
+
+        views = request.args.getlist("view")
+        if views and views != ["stop_plan"]:
+            return jsonify({"error": "view must be stop_plan"}), 400
         named = request.args.get("ports")
         ports = None if named is None else [port.strip() for port in named.split(",")]
         if ports is not None:
@@ -394,6 +399,9 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         found = hub()
         if found is None:
             return jsonify({"error": NO_HUB}), 503
+        if views:
+            plan = found.broadcast.plan(BroadcastVerb.STOP_ALL, ports)
+            return jsonify({"stop_plan": found.broadcast.stop_rows(plan), "note": STOP_PLAN_NOTE})
         return jsonify([_intent(found.broadcast.plan(verb, ports)) for verb in BROADCAST_ACTIONS])
 
     field_wiring.admitted_on_arrival(app, "api_broadcast_intent", "stopped", admit)
