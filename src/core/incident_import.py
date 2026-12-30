@@ -126,7 +126,7 @@ def import_incidents(data: bytes) -> IncidentReport:
             continue
         try:
             obj = json.loads(raw)          # never repaired; a broken control-char line just fails here
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             counts["malformed"] += 1
             report.malformed.append({"line": index, "reason": "invalid-json"})
             continue

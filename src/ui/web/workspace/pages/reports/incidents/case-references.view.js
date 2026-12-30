@@ -2,9 +2,21 @@ CCPanel.view("case-references", (host, api) => {
   "use strict";
 
   const {el} = api;
+  const downloads = new Map();
+  function revoke(url) {
+    clearTimeout(downloads.get(url));
+    downloads.delete(url);
+    URL.revokeObjectURL(url);
+  }
+
+  function reset() {
+    for (const url of downloads.keys()) revoke(url);
+    host.replaceChildren();
+  }
+
   const picker = host.closest("section").querySelector(".ws-file");
   function replacing(event) {
-    if (event.target.files?.length || event.dataTransfer?.files.length) host.replaceChildren();
+    if (event.target.files?.length || event.dataTransfer?.files.length) reset();
   }
   picker.addEventListener("change", replacing, true);
   picker.addEventListener("drop", replacing, true);
@@ -64,11 +76,11 @@ CCPanel.view("case-references", (host, api) => {
       } catch {
         message.textContent = "Download failed. Try again.";
       } finally {
-        if (link.href) URL.revokeObjectURL(link.href);
+        if (link.href) downloads.set(link.href, setTimeout(revoke, 30000, link.href));
       }
     };
     clear.onclick = () => {
-      host.replaceChildren();
+      reset();
       picker.querySelector("button").focus();
     };
     selection();
@@ -80,7 +92,7 @@ CCPanel.view("case-references", (host, api) => {
     destroy() {
       picker.removeEventListener("change", replacing, true);
       picker.removeEventListener("drop", replacing, true);
-      host.replaceChildren();
+      reset();
     }
   };
 });

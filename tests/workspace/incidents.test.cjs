@@ -31,8 +31,19 @@ async function choose(panel, label, data) {
     buffer: Buffer.from(data)});
 }
 
-async function download(panel, label, name, expected) {
-  const pending = panel.page().waitForEvent("download");
+function trackDownloads() {
+  const revoke = URL.revokeObjectURL.bind(URL);
+  window.revoked = [];
+  URL.revokeObjectURL = url => {
+    window.revoked.push(url);
+    revoke(url);
+  };
+}
+
+async function download(panel, label, name, expected, clear) {
+  const page = panel.page();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  const pending = page.waitForEvent("download");
   await button(panel, label).press("Enter");
   const saved = await pending;
   assert.equal(saved.suggestedFilename(), name);
@@ -40,10 +51,18 @@ async function download(panel, label, name, expected) {
   for await (const chunk of await saved.createReadStream()) chunks.push(chunk);
   assert.ok(Buffer.concat(chunks).equals(Buffer.from(expected)), name);
   await panel.getByText("Download requested.", {exact: true}).waitFor();
+  const revoked = () => page.evaluate(url => window.revoked.includes(url), saved.url());
+  await page.clock.fastForward(29999);
+  assert.equal(await revoked(), false, name + " was revoked early");
+  if (clear) await button(panel, clear).press("Enter");
+  else await page.clock.fastForward(1);
+  assert.equal(await revoked(), true, name + " was not released");
+  await page.clock.resume();
 }
 
 test("Reports and the Hunt bookmark open the signed-in Incidents page", async t => {
-  const {page, origin, invokes, requests, errors, tell} = await open(t, {path, server});
+  const {page, origin, invokes, requests, errors, tell} = await open(t, {path, server, init: trackDownloads});
+  await page.clock.install();
   const panel = section(page, "Incident report");
   await button(panel, "Choose incidents.jsonl").waitFor();
   assert.equal(page.url(), origin + path);
@@ -151,8 +170,7 @@ test("Reports and the Hunt bookmark open the signed-in Incidents page", async t 
     return workspace.update({documentId: boot.documentId, revision: boot.revision + 1, devices});
   }, devices));
   await button(panel, "Choose incidents.jsonl").waitFor();
-  await download(panel, "Download report", "cc-incident-report.json", replacement);
-  await button(panel, "Clear report").press("Enter");
+  await download(panel, "Download report", "cc-incident-report.json", replacement, "Clear report");
   assert.equal(await rows.count(), 0);
   assert.ok(await save.isHidden());
   assert.ok(!(await panel.textContent()).includes(JSON.parse(replacement).report_identity.file_sha256));
@@ -160,7 +178,8 @@ test("Reports and the Hunt bookmark open the signed-in Incidents page", async t 
 });
 
 test("save selected sources in file order and findings from verified sources only", async t => {
-  const {page, invokes, errors, tell} = await open(t, {path, server});
+  const {page, invokes, errors, tell} = await open(t, {path, server, init: trackDownloads});
+  await page.clock.install();
   const panel = section(page, "Case references");
   const sources = ["verified", "missing", "changed", "verified"].map((status, i) => ({
     citation: String(i + 1).repeat(64), kind: ["inventory", "map", "mesh", "packet"][i],
@@ -194,9 +213,8 @@ test("save selected sources in file order and findings from verified sources onl
     assert.equal(await save.isDisabled(), value !== sources[1].citation);
   }
   await download(panel, "Save selected references", "cc-incident-artifacts.json",
-    json({sha256: digest(file), sources: sources.slice(0, 3), findings: [findings[0]]}));
+    json({sha256: digest(file), sources: sources.slice(0, 3), findings: [findings[0]]}), "Clear case");
   assert.deepEqual(invokes.map(event => event.id), ["incidents.pair"]);
-  await button(panel, "Clear case").press("Enter");
   assert.equal(await panel.getByRole("checkbox").count(), 0);
   assert.ok(!(await panel.textContent()).includes(sources[0].citation));
   await choose(panel, "Replace", file);
@@ -214,6 +232,69 @@ test("save selected sources in file order and findings from verified sources onl
   assert.ok(await button(panel, "Choose case export").isHidden());
   assert.ok(await button(section(page, "Incident report"), "Choose incidents.jsonl").isHidden());
   assert.ok(!(await page.locator("#document").textContent()).includes(digest(file)));
+  assert.deepEqual(errors, []);
+});
+
+test("choosing or dropping a file clears the report before the reply", {timeout: 120000}, async t => {
+  const {page, hold, errors} = await open(t, {path, server});
+  const panel = section(page, "Incident report");
+  const table = by(panel, "table", "Incident rows");
+  await choose(panel, "Choose incidents.jsonl", log());
+  await table.waitFor();
+  assert.ok(/authenticity is unknown\.\s+Missing final newline\./.test(await panel.innerText()));
+  for (const pick of [
+    () => choose(panel, "Replace", "one\n"),
+    () => button(panel, "Replace").evaluate(node => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["two\n"], "two.jsonl"));
+      node.dispatchEvent(new DragEvent("drop", {dataTransfer, bubbles: true, cancelable: true}));
+    })
+  ]) {
+    const next = hold(event => event.id === "incidents.preview");
+    try {
+      await pick();
+      await next.arrived;
+      assert.ok(await table.isHidden());
+      assert.ok(await button(panel, "Download report").isHidden());
+    } finally {
+      next.release();
+    }
+    await table.waitFor();
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("a late verification success or failure cannot replace the newer report", async t => {
+  const {page, errors} = await open(t, {path, server});
+  const panel = section(page, "Incident report");
+  for (const fail of [false, true]) {
+    await page.evaluate(() => {
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      crypto.subtle.digest = (algorithm, bytes) => {
+        const result = digest(algorithm, bytes);
+        if (!new TextDecoder().decode(bytes).includes("cc-incident-report-v1")) return result;
+        crypto.subtle.digest = digest;
+        return result.then(hash => new Promise((resolve, reject) => {
+          window.finishVerification = fail => fail ? reject(new Error("Late failure")) : resolve(hash);
+        }));
+      };
+    });
+    await choose(panel, fail ? "Replace" : "Choose incidents.jsonl", log());
+    await page.waitForFunction(() => !!window.finishVerification);
+    const current = fail ? "newer\n" : "new\n";
+    await choose(panel, "Replace", current);
+    const identity = panel.getByText(digest(current), {exact: false});
+    await identity.waitFor();
+    await page.evaluate(fail => {
+      window.finishVerification(fail);
+      delete window.finishVerification;
+      return new Promise(requestAnimationFrame);
+    }, fail);
+    assert.ok(await identity.isVisible());
+    assert.equal(await panel.getByRole("table").count(), 1);
+    assert.ok(!(await panel.textContent()).includes(digest(log())));
+    assert.equal(await panel.getByRole("alert").count(), 0);
+  }
   assert.deepEqual(errors, []);
 });
 

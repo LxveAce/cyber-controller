@@ -86,6 +86,16 @@ def test_exact_report_from_staging(desk, data):
         assert value not in audit
 
 
+def test_excessive_json_nesting_only_rejects_its_own_line(desk):
+    key = stage(desk, EVENT + b"[" * 3000 + b"\n" + EVENT)
+    reply = desk.send(PREVIEW, file=key)
+    assert reply.state == "done", reply.reason
+    report = json.loads(reply.result["body"]["text"])
+    assert report["malformed"] == [{"line": 2, "reason": "invalid-json"}]
+    assert report["coverage"]["malformed"] == 1
+    assert [row["line"] for row in report["events"]] == [1, 3]
+
+
 @pytest.mark.parametrize("command", [PREVIEW, PAIR])
 def test_staging_access_and_limits(desk, command):
     field = desk.client.application.extensions["cc_field"]

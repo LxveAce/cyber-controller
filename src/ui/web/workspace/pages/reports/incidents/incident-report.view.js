@@ -62,8 +62,16 @@ CCPanel.view("incident-report", (host, api) => {
     return {report, rows: [...lines.values()].sort((a, b) => a.line - b.line)};
   }
 
+  const downloads = new Map();
+  function revoke(url) {
+    clearTimeout(downloads.get(url));
+    downloads.delete(url);
+    URL.revokeObjectURL(url);
+  }
+
   function clear() {
     revision++;
+    for (const url of downloads.keys()) revoke(url);
     host.replaceChildren();
   }
 
@@ -82,7 +90,7 @@ CCPanel.view("incident-report", (host, api) => {
       el("code", {textContent: file.file_bytes + " bytes · File SHA-256 " + file.file_sha256}),
       "Claimed clocks are unverified. Global ordering is unsupported. Source authenticity is unknown.");
     if (!c.admitted) coverage.append(el("strong", {textContent: "No admitted events. This is not an all-clear."}));
-    if (c.final_line_without_newline) coverage.append("Missing final newline.");
+    if (c.final_line_without_newline) coverage.append(" Missing final newline.");
     if (c.truncated) coverage.append(el("strong", {textContent: "Truncated. " + c.truncation_reason}));
 
     const filters = el("div", {className: "inc-line"});
@@ -177,7 +185,7 @@ CCPanel.view("incident-report", (host, api) => {
       } catch {
         message.textContent = "Download failed. Try again.";
       } finally {
-        if (link.href) URL.revokeObjectURL(link.href);
+        if (link.href) downloads.set(link.href, setTimeout(revoke, 30000, link.href));
       }
     }
 
