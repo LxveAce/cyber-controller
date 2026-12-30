@@ -10,6 +10,7 @@ from ..kit.commands import SHARES, Key, Need, Panel, Reply, Run, Shown, Subject
 from ..kit.web_context import Service
 
 MENU = ("Tools", "Settings", "Updates")
+LOCAL = (Need("local", "Use this computer in local-only mode."),)
 SERVICE: Service[Upkeep] = Service("cc_upkeep", "update service")
 upkeep = Panel("updates", "upkeep", "Releases and local build", above="wire-versions",
                note="No device required. Checking releases contacts GitHub. It never installs anything. "
@@ -42,7 +43,7 @@ def _review(call, request):
             "No project files or credentials are sent. Nothing is downloaded, installed or restarted.")
 
 
-def _check(call, request: Empty) -> Accepted:
+def _check(call) -> Accepted:
     runtime_id = call.subjects[0].removeprefix("release-check:")
     admitted = call.services.get(SERVICE).check(runtime_id)
     outcome = admitted.outcome
@@ -60,14 +61,16 @@ def _check(call, request: Empty) -> Accepted:
     return Accepted(status, Run(pair, status, follow=read.offer(operation=pair)))
 
 
-def _check_action(command, label):
-    return upkeep.action(command, SHARES, label=label, menu=MENU, context=("document",),
-                         needs=(Need("local", "Use this computer in local-only mode."),),
-                         subjects=_subject, review=_review)(_check)
+@upkeep.action("upkeep.check", SHARES, label="Check releases", menu=MENU, needs=LOCAL,
+               context=("document",), subjects=_subject, review=_review)
+def check(call, request: Empty) -> Accepted:
+    return _check(call)
 
 
-check = _check_action("upkeep.check", "Check releases")
-_check_action("updates.check", "Check now")
+@upkeep.action("updates.check", SHARES, label="Check now", menu=MENU, needs=LOCAL,
+               context=("document",), subjects=_subject, review=_review)
+def check_now(call, request: Empty) -> Accepted:
+    return _check(call)
 
 
 @upkeep.query("upkeep.read", label="Refresh local status", menu=MENU, context=("document",), load="open")

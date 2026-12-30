@@ -118,6 +118,16 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     const confirm = name => dialog.getByRole("button", { name }).click();
     const auto = page.getByRole("checkbox", { name: /Auto-check/ });
     assert.equal(await auto.count(), 0);
+    const duplicated = await page.evaluate(() => {
+      const host = document.createElement("div");
+      const panels = [{ name: "upkeep", described: true }];
+      const manifest = { modules: [{ slug: "updates", panels }] };
+      const mounted = CCUpdates.mount(host, { ...options, manifest, requests: {} });
+      const drawn = !!host.querySelector('[data-action="check"]');
+      mounted.destroy();
+      return drawn;
+    });
+    assert.equal(duplicated, false);
     const warning = "The installed version could not be saved. Check that the data folder is writable.";
     await page.evaluate(warning => {
       const installation = { current: data.sample.version, recorded: "2.3.0", outcome: "record_failed", warning };

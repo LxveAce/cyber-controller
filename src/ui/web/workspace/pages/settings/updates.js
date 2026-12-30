@@ -30,12 +30,14 @@
     ["too_large", "The release list was too large to read."]
   ]);
 
+  const id = key => "updates." + key;
+
   function createRegistry({ slug, version, commands: items }) {
     if (slug !== "updates") throw Error("Wrong page.");
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["local"],
-      handlers: ["updates.check"]
+      handlers: [id("check")]
     });
   }
 
@@ -109,6 +111,10 @@
   }
 
   function mount(host, initial) {
+    const owner = initial.manifest?.modules?.find(item => item.slug === "updates");
+    if (owner?.panels?.some(panel => panel.described && panel.name === "upkeep")) {
+      return { update() {}, destroy() {} };
+    }
     const doc = host.ownerDocument;
     const life = new AbortController();
     const page = add(host, "section", "", "updates");
@@ -168,7 +174,6 @@
       focus.focus();
     }
 
-    const id = key => "updates." + key;
     const access = () => ({ ...context, context: context.context || "document" });
     const command = key => context.registry.commands.find(item => item.id === id(key));
 
