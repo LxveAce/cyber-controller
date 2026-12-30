@@ -132,13 +132,22 @@ def test_a_start_that_waited_for_its_port_is_not_written_after_a_press():
     assert [command for _, command, _, _ in links.calls] == ["PLAN"]
 
 
-def test_a_press_waits_for_the_start_that_is_being_written():
-    press = Press(lambda: "START" in [command for _, command, _, _ in links.calls], asks=0)
-    links = Port(while_it_writes=lambda: (press.thread.start(), press.thread.join(0.2)))
+def test_a_press_passes_the_write_but_the_run_stops_after_start(monkeypatch):
+    monkeypatch.setattr(stop_gate, "WAIT_SECONDS", 60)
+
+    def while_writing():
+        press.thread.start()
+        assert press.found_it_begun()
+        assert [command for _, command, _, _ in links.calls] == ["PLAN"]
+
+    links = Port(while_it_writes=while_writing)
     run = ScannerRun(links, real_registry("001122334455"), None)
-    run.start("survey", {"country": "US"}, stopped=press)
-    assert press.found_it_begun()
-    run.stop()
+    press = Press(run.running, asks=0)
+    try:
+        run.start("survey", {"country": "US"}, stopped=press)
+    finally:
+        run.stop()
+    assert [command for _, command, _, _ in links.calls] == ["PLAN", "START", "STOP"]
 
 
 def test_a_link_asks_right_before_it_writes():

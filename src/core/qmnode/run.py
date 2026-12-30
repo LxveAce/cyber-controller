@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import threading
 import time
-from contextlib import ExitStack
 
 from src.core import safety, stop_gate
 from src.core.device_manager import Origin, SendRefused
@@ -82,16 +81,15 @@ class ScannerRun:
                 self._reconcile()
 
     def _send(self, node_id, command, *args):
-        """Send a step of the start. It can wait for a busy port, so STOP ALL is asked for once
-        the port is free, and a press then waits until the line is written."""
+        """Check for STOP ALL once the port is free. The port lock orders the write and STOP."""
         if self._stopped is None:
             return self._links.send(node_id, command, *args, origin=Origin.STEP)
-        with ExitStack() as held:
-            def ask():
-                if held.enter_context(stop_gate.beginning(self._stopped)):
-                    raise SendRefused(safety.STOPPED_FIRST.format("scanner run"))
-                return held.close
-            return self._links.send(node_id, command, *args, origin=Origin.STEP, before_write=ask)
+
+        def ask():
+            if self._stopped():
+                raise SendRefused(safety.STOPPED_FIRST.format("scanner run"))
+
+        return self._links.send(node_id, command, *args, origin=Origin.STEP, before_write=ask)
 
     def _reconcile(self):
         with self._lock:

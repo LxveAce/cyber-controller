@@ -10,7 +10,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-#: A radio or a port that hangs while it begins must not keep STOP ALL from the other boards.
+# A fallback for an unexpected stall. No known hold needs this long.
 WAIT_SECONDS = 1.0
 
 _gate = threading.RLock()
@@ -29,7 +29,7 @@ def pressing() -> Iterator[None]:
 
 @contextmanager
 def beginning(stopped: Callable[[], bool] | None) -> Iterator[bool]:
-    """Begin work in this block, unless it is given that STOP ALL came. A press waits for the end
-    of the block, so nothing slow belongs in it."""
+    """Take this gate last. Check for STOP ALL and, if admitted, make only the assignments
+    that let running() see the work. Release the gate before anything that can wait."""
     with _gate:
         yield stopped is not None and stopped()

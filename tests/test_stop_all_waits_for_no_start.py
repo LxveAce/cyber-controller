@@ -19,12 +19,12 @@ class Stall:
         self.entered.set()
         assert self.release.wait(30)
 
-    def press_during(self, ctx, service, start, *, named, halt=None):
+    def press_during(self, context, service, start, *, named, halt=None):
         with ThreadPoolExecutor(max_workers=2) as pool:
             def press():
                 nonlocal running, cancelled
                 with stop_gate.pressing():
-                    ctx.stops += 1
+                    context.stops += 1
                 running = service.running()
                 cancelled = pool.submit(service.cancel_all)
 
@@ -283,3 +283,17 @@ def test_listener_failure_stops_earlier_listeners(ctx, monkeypatch, fail_at):  #
     assert ctx.radios.captures == fail_at - 1
     assert all(not thread.is_alive() for thread in threads)
     assert scan.start("balanced", adapters)["ok"] and scan.running()
+
+
+def test_run_is_halted_while_its_start_is_being_written(ctx, stall):  # noqa: F811
+    from tests.survey_rig import NODE
+    from tests.test_stop_gate import Port
+
+    ctx.links = Port(while_it_writes=stall.hold)
+    ctx.nodes(NODE)
+    run = ctx.services["scanners"]
+    answer = stall.press_during(ctx, run, lambda: run.start("survey", {}, stopped=ctx.admit()),
+                                named=True, halt=run._halt)
+    assert not answer["ok"] and answer["reason"] == "Stopped while the boards were being started."
+    assert [command for _, command, _, _ in ctx.links.calls] == ["PLAN", "START", "STOP"]
+    assert not run.running() and run._worker is None
