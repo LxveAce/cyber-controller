@@ -78,11 +78,10 @@ _SUBGHZ_BASE = "SubGhz: Protocol: Princeton | Bit: 24 | Key: 0x001234 | Freq: 43
 def test_huge_magnitude_subghz_rssi_does_not_raise(rssi: str) -> None:
     # A syntactically valid number can overflow to infinity. Converting it to an integer could
     # stop the reader.
-    from src.protocols.base import ParsedEvent
-    from src.protocols.flipper import FlipperProtocol
+    from src.protocols.flipper import FlipperProtocol, Lookalike
 
     ev = FlipperProtocol().parse_line(_SUBGHZ_BASE + rssi)
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Lookalike)
     assert ev.event_type == "info" and ev.data["looks_like"] == "subghz"
     assert "rssi" not in ev.data
 

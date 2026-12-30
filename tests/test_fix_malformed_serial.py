@@ -7,7 +7,7 @@ import pytest
 from src.protocols.base import ParsedEvent
 from src.protocols.events import Event
 from src.protocols.ghost_esp import GhostESPProtocol
-from src.protocols.flipper import FlipperProtocol
+from src.protocols.flipper import FlipperProtocol, Lookalike
 
 
 _MALFORMED_GPS = [
@@ -42,7 +42,7 @@ _MALFORMED_RSSI = ["1.2.3", ".", "-."]
 @pytest.mark.parametrize("rssi", _MALFORMED_RSSI)
 def test_malformed_subghz_rssi_does_not_raise(rssi: str) -> None:
     ev = FlipperProtocol().parse_line(_SUBGHZ_BASE + rssi)
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Lookalike)
     # The parser reads no number from the line, so none can fail to convert.
     assert ev.event_type == "info" and ev.data["looks_like"] == "subghz"
     assert "rssi" not in ev.data

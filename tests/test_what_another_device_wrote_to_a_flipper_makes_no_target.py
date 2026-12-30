@@ -10,8 +10,8 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.target_ingest import TargetIngestor
 from src.models.target import TargetType
-from src.protocols.base import ParsedEvent
-from src.protocols.flipper import TARGET_ACTIONS, FlipperProtocol
+from src.protocols.events import LineKind, TextLine
+from src.protocols.flipper import TARGET_ACTIONS, FlipperProtocol, Format, Lookalike
 
 #: One line of each format the parser reads, with the name it is given.
 FORMATS = {
@@ -74,8 +74,8 @@ def test_a_line_of_a_format_no_flipper_prints_is_info_and_names_the_format(name)
 
     event = FlipperProtocol().parse_line(line)
 
-    assert event == ParsedEvent(event_type="info", raw=line,
-                                data={"message": line, "looks_like": looks_like})
+    assert event == Lookalike(message=line, looks_like=Format(looks_like))
+    assert (event.event_type, event.data) == ("info", {"message": line, "looks_like": looks_like})
 
 
 @pytest.mark.parametrize("name", FORMATS)
@@ -119,7 +119,8 @@ def test_every_format_in_one_chat_makes_no_target():
 def test_a_line_of_the_flippers_own_is_info_with_no_format(line):
     event = FlipperProtocol().parse_line(line)
 
-    assert event == ParsedEvent(event_type="info", data={"message": line}, raw=line)
+    assert event == TextLine(kind=LineKind.INFO, text=line)
+    assert (event.event_type, event.data) == ("info", {"message": line})
 
 
 def test_a_blank_line_is_no_event():

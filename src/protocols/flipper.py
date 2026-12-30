@@ -9,28 +9,54 @@ import re
 import secrets
 import string
 from collections.abc import Callable
+from enum import Enum
+from typing import Annotated
 
 from src.core.hearing import Hears
 from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import _LINE, Event, Length, LineKind, TextLine, record
+
+
+class Format(Enum):
+    """The tagged one-line formats a line can look like."""
+
+    SUBGHZ = "subghz"
+    NFC = "nfc"
+    RFID = "rfid"
+    IR = "ir"
+    BT = "bt"
+    POWER = "power"
+
 
 # None of these tags come from the checked firmware (official 1.0.1 to 1.5.1, Unleashed,
 # Momentum or RogueMaster). Sub-GHz chat can repeat someone else's text verbatim. Treat tags as
 # descriptions only. Bound the name to prevent quadratic backtracking when a delimiter is
 # missing.
 _TAGGED = {
-    "subghz": re.compile(
+    Format.SUBGHZ: re.compile(
         r"SubGhz:\s*Protocol:\s*\w+\s*\|.*?Key:\s*\S+\s*\|\s*Freq:\s*[\d.]+\s*MHz"),
-    "nfc": re.compile(r"NFC:\s*Type:\s*.{1,64}?\s*\|\s*UID:\s*[0-9A-Fa-f:]+"),
-    "rfid": re.compile(r"RFID:\s*Type:\s*\w+\s*\|\s*Data:\s*.+"),
-    "ir": re.compile(r"IR:\s*Protocol:\s*\w+\s*\|\s*Address:\s*\S+\s*\|\s*Command:\s*\S+"),
-    "bt": re.compile(
+    Format.NFC: re.compile(r"NFC:\s*Type:\s*.{1,64}?\s*\|\s*UID:\s*[0-9A-Fa-f:]+"),
+    Format.RFID: re.compile(r"RFID:\s*Type:\s*\w+\s*\|\s*Data:\s*.+"),
+    Format.IR: re.compile(r"IR:\s*Protocol:\s*\w+\s*\|\s*Address:\s*\S+\s*\|\s*Command:\s*\S+"),
+    Format.BT: re.compile(
         r"BT:\s*Name:\s*.{1,64}?\s*\|\s*MAC:\s*[0-9A-Fa-f:]{17}\s*\|\s*RSSI:\s*-?\d+"),
-    "power": re.compile(
+    Format.POWER: re.compile(
         r"Power:\s*Battery:\s*\d+%\s*\|\s*Charging:\s*\w+\s*\|\s*Voltage:\s*[\d.]+V",
         re.IGNORECASE),
 }
+
+
+@record
+class Lookalike(Event):
+    """A line in one of the tagged formats. It may be another device's text, so it names no
+    signal, tag or battery."""
+
+    OLD = "info"
+    OLD_KEYS = {"message": "message", "looks_like": "looks_like"}
+    message: Annotated[str, Length(0, _LINE)]
+    looks_like: Format
 
 
 #: A probe's word: small letters, which every firmware gives back unchanged in its sentence for a
@@ -105,16 +131,17 @@ class FlipperProtocol(BaseProtocol):
 
     capabilities = frozenset({"badusb", "ble", "ir", "nfc", "rfid", "subghz"})
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
-        data = {"message": line}
         for looks_like, pattern in _TAGGED.items():
-            if pattern.search(line):
-                data["looks_like"] = looks_like
-                break
-        return ParsedEvent(event_type="info", data=data, raw=line)
+            if pattern.search(text):
+                return Lookalike.of("flipper", message=text, looks_like=looks_like)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("flipper", text=text if len(line) <= _LINE else str(line),
+                           kind=LineKind.INFO)
 
     def get_commands(self) -> list[CommandInfo]:
         """Flipper Zero CLI command set (ported from source command catalog)."""

@@ -99,12 +99,15 @@ _SAMPLES = [
 )
 def test_parse_line_event_type(name: str, line: str, expected_type: str) -> None:
     from src.protocols.events import ApSeen, LineKind, TextLine
+    from src.protocols.flipper import Format, Lookalike
     from src.protocols.quartermaster_node import NAME
 
     proto = protocols.get_protocol(name)
     event = proto.parse_line(line)
     if name in ("bruce", "meshtastic"):
         assert event == TextLine(kind=LineKind.INFO, text=line)
+    elif name == "flipper":
+        assert event == Lookalike(message=line, looks_like=Format.BT)
     elif name == NAME:
         assert isinstance(event, ApSeen) and event.name == "Coffee"
     elif name == "ghost-esp":
