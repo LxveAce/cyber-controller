@@ -15,15 +15,18 @@ from src.core.field import survey_area, survey_rows
 from src.core.field.streams import ALERTS, OBSERVATIONS, TRACK
 from src.core.field.survey_keep import CheckResult, Difference
 from src.core.field.surveydb import SurveyUnavailable
+from src.core.geo.layers import KINDS
 from src.ui.web import geo_api
 from src.ui.web.workspace.handlers import wire_map, wire_trip
 from tests import drive_folders
-from tests.test_check_homes import paired
+from tests.test_check_homes import WORLD, paired
 from tests.test_folder_checks import importer, protection, stage
 from tests.test_place_drive import DOC, observation, track
 from tests.test_surveydb_write import alert, ap, fix, make
 
 __all__ = ["importer", "protection"]
+
+MAP_DIFFERENCE = CheckResult((Difference("map", "folder", None, None, None),))
 
 
 def context(front):
@@ -225,6 +228,67 @@ def test_map_compares_the_recovered_folder_with_the_staged_copy(tmp_path, import
     assert map_check.check(pair) == CheckResult(())
 
 
+def changed_index(importer, count, ordinal, **changes):
+    rows = [observation(i, lat=1 + i % 2, lon=1 + i % 3) for i in range(1, count + 1)]
+    sid = saved(importer.store, rows, [track(10)])
+    columns_of = survey_rows.columns_of
+
+    def changed(source, row, number=None):
+        columns = columns_of(source, row, number)
+        if source is OBSERVATIONS and row["seq"] == ordinal:
+            return columns._replace(**changes)
+        return columns
+
+    with patch.object(survey_rows, "columns_of", changed):
+        return paired(importer, importer.store.session_dir(sid))
+
+
+def test_map_refuses_a_changed_time_hidden_by_the_tight_grid(importer):
+    pair = changed_index(importer, 12, 12, at=5.0)
+    assert map_check.check(pair) == MAP_DIFFERENCE
+
+
+def test_map_refuses_a_changed_layer_hidden_by_the_world_grid(importer):
+    pair = changed_index(importer, 2500, 2400, layer="ble")
+    folder, staged = homes(pair)
+    session = pair.staged.session
+    assert folder.area(WORLD, session=session) == staged.area(WORLD, session=session)
+    for kind, totals in (("wifi", (2500, 2499)), ("ble", (0, 1))):
+        assert tuple(home.area(WORLD, layers=frozenset({kind}), session=session).total
+                     for home in (folder, staged)) == totals
+    assert map_check.check(pair) == MAP_DIFFERENCE
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_map_refuses_a_wrong_total_for_one_filter(importer, kind):
+    sid = saved(importer.store, [observation(1)], [track(10)])
+    pair = paired(importer, importer.store.session_dir(sid))
+    area = survey_area.area
+
+    def changed(db, box, **options):
+        result = area(db, box, **options)
+        if options.get("layers") == {kind}:
+            return replace(result, total=result.total + 1)
+        return result
+
+    with patch.object(survey_area, "area", changed):
+        assert map_check.check(pair) == MAP_DIFFERENCE
+
+
+def test_map_refuses_a_revision_change_even_when_the_points_agree(tmp_path, importer):
+    pair = paired(importer, drive_folders.clean_full(tmp_path))
+    area = survey_area.area
+
+    def changed(db, box, **options):
+        result = area(db, box, **options)
+        if box == WORLD:
+            db.rename(pair.staged.session, "Renamed")
+        return result
+
+    with patch.object(survey_area, "area", changed):
+        assert map_check.check(pair) == MAP_DIFFERENCE
+
+
 def test_map_refuses_a_changed_cell_even_when_the_total_agrees(importer, monkeypatch):
     store = importer.store
     rows = [observation(i, lat=y, lon=x) for i, (y, x) in enumerate(
@@ -237,10 +301,10 @@ def test_map_refuses_a_changed_cell_even_when_the_total_agrees(importer, monkeyp
     def changed(db, box, **options):
         assert db is pair.staged.store
         result = area(db, box, **options)
-        if result.merged and len(result.points) > 1:
+        if not options.get("layers") and result.merged and len(result.points) > 1:
             first, *rest = result.points
             return replace(result, points=(replace(first, count=first.count + 1), *rest))
         return result
 
     monkeypatch.setattr(survey_area, "area", changed)
-    assert map_check.check(pair) == CheckResult((Difference("map", "folder", None, None, None),))
+    assert map_check.check(pair) == MAP_DIFFERENCE

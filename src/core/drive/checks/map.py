@@ -1,6 +1,6 @@
-from src.core.field.survey_area import Bounds
+from src.core.field.survey_area import Area, Bounds
 from src.core.field.survey_keep import CheckResult, Difference
-from src.core.geo.layers import WORLD
+from src.core.geo.layers import KINDS, WORLD
 
 from . import Comparison, homes
 
@@ -25,15 +25,23 @@ def check(pair: Comparison) -> CheckResult:
         return difference
     if expected.bounds:
         box = _tight(expected.bounds)
+        # A merged cell can hide a layer behind its first point.
+        possible = KINDS if expected.merged else {point.layer for point in expected.points}
         # The tight box still contains every point. Only a crowded grid needs another walk.
         if expected.total > 4:
             expected = folder.area(box, session=session, limit=4)
         if expected != staged.area(box, session=session, limit=4):
             return difference
-        alerts = frozenset({"alert"})
-        expected = folder.area(box, layers=alerts, session=session, limit=1)
-        if expected != staged.area(box, layers=alerts, session=session, limit=1):
-            return difference
+        for kind in KINDS:
+            layers = frozenset({kind})
+            if kind not in possible:
+                filtered = Area((), 0, 0, None)
+            elif len(possible) == 1:
+                filtered = expected
+            else:
+                filtered = folder.area(box, layers=layers, session=session, limit=4)
+            if filtered != staged.area(box, layers=layers, session=session, limit=4):
+                return difference
     if before != (folder.revision(session), staged.revision(session)):
         return difference
     return CheckResult(())
