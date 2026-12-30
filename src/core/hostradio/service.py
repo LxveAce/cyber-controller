@@ -455,18 +455,14 @@ class HostRadioService:
                     # for this lock.
                     if refusal := self._overtaken(stopped):
                         return refusal
-                    late = False
+                    asks = {} if stopped is None else {"stopped": stopped}
                     try:
                         if key == "host_ble":
-                            with stop_gate.beginning(stopped) as late:
-                                result = late or service.start()
+                            result = service.start(**asks)
                         else:
-                            asks = {} if stopped is None else {"stopped": stopped}
                             result = service.start(options.get("deep_scan_plan", "balanced"), inventory, **asks)
                     except (OSError, RuntimeError, ValueError):
                         result = {"ok": False, "reason": f"Could not start {key}."}
-                    if late:
-                        return self._overtaken(stopped)
                     if result is False or isinstance(result, dict) and not result.get("ok", True):
                         refusal = self._overtaken(stopped) if self._owned else None
                         self.stop()

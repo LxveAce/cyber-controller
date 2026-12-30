@@ -6,6 +6,7 @@ from threading import Lock, Thread, current_thread
 from time import monotonic, time
 from uuid import UUID
 
+from src.core import safety
 from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
 
@@ -173,7 +174,7 @@ class BleHostScanner:
                 "observations": self._observations,
             }
 
-    def start(self) -> dict:
+    def start(self, *, stopped=None) -> dict:
         available, reason = self.available()
         if not available:
             return {"ok": False, "reason": reason}
@@ -191,6 +192,11 @@ class BleHostScanner:
             self._seen = _last_heard()
             self._thread = Thread(target=self._run, name="Bluetooth LE", daemon=True)
             self._thread.start()
+            # STOP ALL counts only a live thread. The scan needs this lock before it can listen.
+            if stopped is not None and stopped():
+                self._stopping = True
+                return {"ok": False, "stopped": True,
+                        "reason": safety.STOPPED_FIRST.format("Bluetooth scan")}
         return {"ok": True, "reason": ""}
 
     def _run(self):

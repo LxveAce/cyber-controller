@@ -100,3 +100,64 @@ def test_survey_worker_failure_restores_the_previous_survey(recon, monkeypatch):
             recon.admit(BOARD)
     assert recon._survey is previous and not recon.running()
     assert recon.start(BOARD)["ok"]
+
+
+BLUETOOTH_STOPPED = ("STOP ALL was pressed before this Bluetooth scan could start. "
+                     "It was not started and sent nothing.")
+
+
+@pytest.fixture
+def opened(ctx, monkeypatch):  # noqa: F811
+    from unittest.mock import AsyncMock
+
+    from bleak import BleakScanner
+
+    start = AsyncMock()
+    monkeypatch.setattr(BleakScanner, "start", start)
+    return start
+
+
+@pytest.mark.parametrize("step", ["available", "thread", "drive"])
+def test_bluetooth_does_not_hold_stop(ctx, stall, monkeypatch, step, opened):  # noqa: F811
+    bluetooth = ctx.services["host_ble"]
+    radio = ctx.services["hostradio"]
+    if step == "available":
+        available = bluetooth.available
+
+        def check():
+            # The first check is for status, before the call to start.
+            if next(checks, False):
+                stall.hold()
+            return available()
+
+        checks = iter([False, True])
+        monkeypatch.setattr(bluetooth, "available", check)
+    else:
+        on_thread_start(monkeypatch, "Bluetooth LE", stall.hold)
+
+    def start():
+        return radio.start("survey", {"wifi": False, "ble": True},
+                           stopped=None if step == "drive" else ctx.admit())
+
+    answer = stall.press_during(ctx, bluetooth, start, named=False)
+    if step == "drive":
+        return
+    assert answer == {"ok": False, "stopped": True, "reason": BLUETOOTH_STOPPED}
+    bluetooth._thread.join(5)
+    assert not bluetooth._thread.is_alive() and not bluetooth.running()
+    opened.assert_not_awaited()
+    assert start()["ok"] and bluetooth.running()
+
+
+def test_bluetooth_refused_before_the_ask_never_opens(ctx, opened):  # noqa: F811
+    from tests.test_stop_gate import Press
+
+    bluetooth = ctx.services["host_ble"]
+    press = Press(bluetooth.running, asks=0)
+    press.thread.start()
+    assert not press.found_it_begun()
+    assert bluetooth.start(stopped=press) == {
+        "ok": False, "stopped": True, "reason": BLUETOOTH_STOPPED}
+    bluetooth._thread.join(5)
+    assert not bluetooth._thread.is_alive() and not bluetooth.running()
+    opened.assert_not_awaited()

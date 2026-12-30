@@ -528,8 +528,8 @@ def test_a_stop_all_between_two_radios_ends_the_first(ctx, monkeypatch):
     radios, bluetooth, stopped = ctx.services["hostradio"], ctx.services["host_ble"], ctx.admit()
     begin = bluetooth.start
 
-    def pressed():
-        said = begin()
+    def pressed(*, stopped=None):
+        said = begin(stopped=stopped)
         ctx.stops += 1
         return said
 
