@@ -10,7 +10,7 @@ from flask import abort, session
 from src.core import tool_process
 from src.core.redaction import Known, redact
 from src.core.sdr import calibration, discovery
-from src.core.sdr.owner import Busy, Claim
+from src.core.sdr.owner import Busy, Claim, Overtaken
 
 from .parity_hardware_changes import _stable
 from .parity_receiver_diagnostics import REPORTS
@@ -150,8 +150,6 @@ def bind(services):
         with services.field.starting() as ready, changed:
             if not ready:
                 abort(503, "The app is closing.")
-            if call.stopped():
-                abort(409, "STOP ALL cancelled the receiver check.")
             row = selected(call)
             identity = row.receivers.get(data["receiver"])
             if (row.state != "ready" or not identity or check not in ("health", "clock")
@@ -160,8 +158,11 @@ def bind(services):
             owner = services.field.service("receiver_owner")
             if owner is None:
                 abort(503, "Receiver access unavailable.")
+            what = "clock measurement" if check == "clock" else "receiver check"
             try:
-                row.claim = owner.claim(identity, row.ticket)
+                row.claim = owner.claim(identity, row.ticket, stopped=call.stopped, what=what)
+            except Overtaken as refused:
+                abort(409, str(refused))
             except Busy:
                 abort(409, "Receiver in use. Find receivers again when it is idle.")
             revision = reports.begin(row.claim, check)

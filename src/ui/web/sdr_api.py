@@ -93,8 +93,9 @@ class _Operations:
         with self.lock:
             self.running.pop(claim.job_id)
 
-    def diagnostic(self, receiver_id, kind):
-        claim = self.claim(receiver_id, uuid4().hex, kind=kind)
+    def diagnostic(self, receiver_id, kind, *, stopped=None):
+        what = "receiver check" if kind == "check" else "clock measurement"
+        claim = self.claim(receiver_id, uuid4().hex, kind=kind, stopped=stopped, what=what)
         check = "health" if kind == "check" else "clock"
         revision = self.reports.begin(claim, check)
         release = partial(self.release, owner=self.owner())
@@ -252,21 +253,25 @@ def register(app, ctx):
     def sdr_receivers():
         return _page(ops.inventory())
 
+    admitted_on_arrival(app, "sdr_check", "stopped", lambda: ctx.admit())
+
     @app.route("/api/sdr/receivers/<receiver_id>/check", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_refusals
-    def sdr_check(receiver_id):
+    def sdr_check(receiver_id, *, stopped=not_admitted):
         asked_here()
-        return ops.diagnostic(receiver_id, "check")
+        return ops.diagnostic(receiver_id, "check", stopped=stopped)
+
+    admitted_on_arrival(app, "sdr_calibrate", "stopped", lambda: ctx.admit())
 
     @app.route("/api/sdr/receivers/<receiver_id>/calibrate", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_refusals
-    def sdr_calibrate(receiver_id):
+    def sdr_calibrate(receiver_id, *, stopped=not_admitted):
         asked_here()
-        return ops.diagnostic(receiver_id, "calibrate")
+        return ops.diagnostic(receiver_id, "calibrate", stopped=stopped)
 
     @app.route("/api/sdr/receivers/<receiver_id>/correction", methods=["POST"])
     @ctx.requires_auth

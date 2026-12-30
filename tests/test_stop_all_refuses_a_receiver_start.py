@@ -11,16 +11,20 @@ from unittest.mock import patch
 
 import pytest
 
-from src.core.sdr import calibration, runner, spectrum
+from src.core.sdr import calibration, discovery, runner, spectrum
 from src.core.sdr import owner as receivers
 from src.ui.web import sdr_listen_api
 from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
+from tests.workspace import test_parity_hardware_changes as changes
+from tests.workspace import test_receiver_checks as checks
 from tests.workspace import test_wire_listen_live as listening
 from tests.workspace import test_wire_spectrum_live as sweeps
+from tests.workspace.bench import Bench
 
 TONE = struct.pack("<hh", 900, 1100) * 240
 LISTEN = "/api/sdr/listen"
+RECEIVER = "/api/sdr/receivers/" + STICK.id
 #: What a person calls each start of the older radio pages, its request, and the program it runs.
 STARTS = {
     "sensor decoder": ("/api/sdr/jobs", dict(decoder="rtl_433", receiver_id=STICK.id), "rtl_433"),
@@ -28,6 +32,8 @@ STARTS = {
                                        acknowledged=True), "rtl_fm"),
     "spectrum sweep": ("/api/sdr/spectrum", dict(receiver_id=STICK.id, start_hz=88_000_000,
                                                  stop_hz=108_000_000, bin_hz=200_000), "rtl_power"),
+    "receiver check": (RECEIVER + "/check", None, "check"),
+    "clock measurement": (RECEIVER + "/calibrate", None, "measure"),
 }
 
 
@@ -128,6 +134,10 @@ def web(radio, monkeypatch, tmp_path):  # noqa: F811
             ran.put(argv[0])
         return runner.EndInfo(0, True, False, "", 0)
 
+    def report(program):
+        ran.put(program)
+        return dict(ok=True, detail="Stable.", readings=6, ppm_applied=0, ppm_pending=None)
+
     def idle():
         assert ran.empty() and not owner.leases() and not store.create.called
         assert not ctx.service("listen").running() and not ctx.service("sdr").jobs()
@@ -140,6 +150,8 @@ def web(radio, monkeypatch, tmp_path):  # noqa: F811
     ctx.work_dispatch.side_effect = lambda *work: ran.put("rtl_433")
     monkeypatch.setattr(runner, "run_program", run)
     monkeypatch.setattr(calibration, "select_receiver", lambda key: STICK)
+    monkeypatch.setattr(discovery, "check", lambda device: report("check"))
+    monkeypatch.setattr(calibration, "measure", lambda key, **kw: report("measure"))
     before = set(threading.enumerate())
     try:
         yield rig
@@ -222,3 +234,41 @@ def test_spectrum_refuses_a_sweep_after_stop_all(tmp_path):
         assert not desk.owner.leases() and not list(tmp_path.iterdir())
         assert confirmed(desk.post, "measure", request).status_code == 200
         desk.run.assert_called_once()
+
+
+@pytest.mark.parametrize("at_claim", [False, True])
+@pytest.mark.parametrize("check,what", [("health", "receiver check"),
+                                        ("clock", "clock measurement")])
+def test_receivers_refuses_a_check_after_stop_all(tmp_path, check, what, at_claim):
+    with checks.desktop(tmp_path) as (client, _, samples, owner):
+        field, bench = client.application.extensions["cc_field"], Bench(client, "receivers")
+        options = bench.send(checks.PREFIX + "find").result
+        request = dict(ticket=options["ticket"], receiver=options["devices"][0]["key"], check=check)
+        claim = owner.claim
+
+        def press_first(*args, **kwargs):
+            press(field)
+            return claim(*args, **kwargs)
+
+        with patch.object(owner, "claim", press_first) if at_claim else overtaken(field):
+            late = bench.send(checks.PREFIX + "start", **request)
+        assert (late.status, late.reason) == (409, sentence(what))
+        assert not samples.started and not owner.leases()
+
+        row = bench.send(checks.PREFIX + "start", **request).result
+        while row["state"] == "running":
+            row = bench.send(checks.PREFIX + "progress", ticket=request["ticket"],
+                             after=row["readings"]).result
+        assert row["state"] == "released" and row[check]["ok"] and samples.started
+
+
+def test_a_receiver_checked_again_after_a_change_is_refused_after_stop_all():
+    with changes.desktop() as desk:
+        bench = Bench(desk.client, "receivers")
+        first = bench.send(changes.COMMAND, receiver="").result["devices"][0]["key"]
+        with overtaken(desk.client.application.extensions["cc_field"]):
+            late = bench.send(changes.COMMAND, receiver=first)
+        assert (late.status, late.reason) == (409, sentence("receiver check"))
+        assert not desk.capture.called and not desk.owner.leases()
+        assert bench.send(changes.COMMAND, receiver=first).state == "done"
+        desk.capture.assert_called_once()

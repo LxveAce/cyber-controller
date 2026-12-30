@@ -66,10 +66,12 @@ def _read(call):
         if row["owner"]:
             abort(409, "Receiver in use. Wait for the reader to finish.")
         response = current_app.make_response(
-            current_app.view_functions["sdr_check"](receiver_id=row["id"]))
+            current_app.view_functions["sdr_check"](receiver_id=row["id"], stopped=call.stopped))
+        report = response.get_json()
         if response.status_code != 200:
-            abort(response.status_code, "Check unavailable. Check the driver and other users.")
-        row["last_check"] = response.get_json()
+            abort(response.status_code, report["message"] if report.get("error") == "stopped"
+                  else "Check unavailable. Check the driver and other users.")
+        row["last_check"] = report
     devices = []
     for key, row in inventory.items():
         stable = _stable(row)

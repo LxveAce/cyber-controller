@@ -251,9 +251,11 @@ def test_stop_all_after_admission_refuses_start(tmp_path):
             return stopped
 
         request = dict(ticket=options["ticket"], receiver=options["devices"][0]["key"], check="clock")
-        with patch.object(field, "admit", stop_after_admission), patch.object(owner, "claim", forbidden):
+        with patch.object(field, "admit", stop_after_admission):
             reply = bench.send(PREFIX + "start", **request)
-        assert reply.status == 409 and "STOP ALL" in reply.reason
+        assert reply.status == 409 and reply.reason == (
+            "STOP ALL was pressed before this clock measurement could start. "
+            "It was not started and sent nothing.")
         with patch.object(field, "starting", lambda: nullcontext(False)):
             closing = bench.send(PREFIX + "start", **request)
         assert closing.status == 503 and "closing" in closing.reason
