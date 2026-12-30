@@ -279,6 +279,9 @@ class GhostESPProtocol(BaseProtocol):
         # Commands the app is writing or wrote, until their echo is read. The sender's thread adds
         # to the list and the reader's thread takes from it.
         self._notes: list[str] = []
+        # How many notes from the oldest on the board is past: it reads one command after the
+        # other, so an echo says it is past every command written before it too.
+        self._past = 0
         self._notes_lock = threading.Lock()
         # Bytes of a print of names from the air that may still come; below 0 when none can.
         # Only the bytes that pass make it smaller.
@@ -295,14 +298,16 @@ class GhostESPProtocol(BaseProtocol):
         comes back bare. An echo means a line of this text was written and a line of this text
         was read. It does not say that the board printed it: a name it prints can make the same
         whole line first, take the note, and the board's own echo is then read as any line."""
+        words = " ".join(command.split())
+        with self._notes_lock:
+            if len(self._notes) == _NOTES_KEPT and self._past:
+                self._past -= 1
+            self._notes = (self._notes + [words])[-_NOTES_KEPT:]
         if self.restarts_list(command):
             # The numbers known now are gone once the board reads the command, so a station
             # printed before the echo is not given one. Its echo starts the new run.
             with self._list_lock:
                 self._ap_positions.clear()
-        words = " ".join(command.split())
-        with self._notes_lock:
-            self._notes = (self._notes + [words])[-_NOTES_KEPT:]
 
     def forget_command(self, command: str) -> None:
         """Take back a note of *command*: it was not written after all. Its echo may have been
@@ -310,16 +315,37 @@ class GhostESPProtocol(BaseProtocol):
         words = " ".join(command.split())
         with self._notes_lock:
             if words in self._notes:
-                self._notes.remove(words)
+                self._take_note(words)
 
     def _echoed(self, command: str) -> bool:
-        """True, and the note taken, when *command* is one the app wrote and has not seen echoed."""
+        """True, and the note taken, when *command* is one the app wrote and has not seen echoed.
+        The run rises when the board is now past a command that starts its list again."""
         words = " ".join(command.split())
         with self._notes_lock:
-            if words in self._notes:
-                self._notes.remove(words)
-                return True
-        return False
+            if words not in self._notes:
+                return False
+            before, at = self._past, self._take_note(words)
+            read = [words, *self._notes[before:at]]
+            self._past = max(self._past, at)
+        if any(map(self.restarts_list, read)):
+            with self._list_lock:
+                self._start_run()
+        return True
+
+    def _take_note(self, words: str) -> int:
+        """Take the oldest note of *words* the board is not past, or one it is past when there
+        is no other, and give the place it had. The caller holds the notes' lock."""
+        unread = self._notes[self._past:]
+        at = self._past + unread.index(words) if words in unread else self._notes.index(words)
+        self._notes.pop(at)
+        if at < self._past:
+            self._past -= 1
+        return at
+
+    def _restart_unread(self) -> bool:
+        """Whether a command that starts the board's list again was written and not echoed yet."""
+        with self._notes_lock:
+            return any(map(self.restarts_list, self._notes[self._past:]))
 
     def restarts_list(self, command: str) -> bool:
         """Whether *command*, written to the board, empties or replaces its access point list. The
@@ -341,19 +367,32 @@ class GhostESPProtocol(BaseProtocol):
         self._numbered.clear()
         self._ap_positions.clear()
 
+    def _run_of(self, held: dict, address: Mac) -> int | None:
+        """The run the open row's number is of. None when the number may be of a list that is no
+        longer the board's: the list started again since the row was first given, or a command
+        that starts it is written and its echo not read, so which side of it the row is on is
+        not known."""
+        with self._list_lock:
+            if self._restart_unread():
+                return None
+            # The row is given again with each later field, and is of the run it began in.
+            if "run" not in held:
+                held["run"] = self._note_ap_position(address, held["index"])
+            return held["run"] if held["run"] == self._run else None
+
     def _note_ap_position(self, address: Mac, number: int) -> int:
         """Note that the board lists *address* at *number*, and give the run that is in. A number
-        that comes with a second address is of a new list, whether or not its start was seen."""
-        with self._list_lock:
-            if self._numbered.get(number, address) != address:
-                self._start_run()
-            self._numbered[number] = address
-            self._ap_positions.pop(address, None)
-            self._ap_positions[address] = number
-            for kept in (self._ap_positions, self._numbered):
-                if len(kept) > _MAX_AP_POSITIONS:
-                    del kept[next(iter(kept))]
-            return self._run
+        that comes with a second address is of a new list, whether or not its start was seen.
+        The caller holds the list's lock."""
+        if self._numbered.get(number, address) != address:
+            self._start_run()
+        self._numbered[number] = address
+        self._ap_positions.pop(address, None)
+        self._ap_positions[address] = number
+        for kept in (self._ap_positions, self._numbered):
+            if len(kept) > _MAX_AP_POSITIONS:
+                del kept[next(iter(kept))]
+        return self._run
 
     @property
     def protocol_name(self) -> str:
@@ -385,15 +424,14 @@ class GhostESPProtocol(BaseProtocol):
 
     def _network(self, held: dict, _line: str) -> ApSeen | None:
         address, number = Mac.of(held["bssid"]), number_of(held["index"])
-        # The row is given again with each later field, and a list that starts between two of
-        # them does not take this row into its run.
-        if "run" not in held:
-            held["run"] = self._note_ap_position(address, held["index"])
+        run = self._run_of(held, address)
+        if run is None or number is None:
+            run = number = None
         return ApSeen.of(_SOURCE, address=address, **_kept(held["ssid"]),
                          channel=channel_of(held["channel"]), rssi=rssi_of(held["rssi"]),
                          auth=_whole(held.get("encryption", ""), _SECURITY_KEPT),
                          band=_whole(held.get("band", ""), _BAND_KEPT),
-                         run=None if number is None else held["run"], number=number)
+                         run=run, number=number)
 
     def _station(self, held: dict, line: str) -> ParsedEvent:
         data = dict(held)
@@ -431,9 +469,6 @@ class GhostESPProtocol(BaseProtocol):
             return NamesFromTheAir.of(_SOURCE, text=line)
         if self._echoed(rest):
             self._record = None
-            if self.restarts_list(rest):
-                with self._list_lock:
-                    self._start_run()
             return CommandEchoed.of(_SOURCE, command=rest)
         line = rest
         if self._record is not None and self._take(line):

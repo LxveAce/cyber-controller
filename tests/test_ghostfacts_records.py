@@ -124,7 +124,7 @@ def test_a_row_given_again_with_each_later_field_keeps_one_run_and_one_number() 
         ("", ""), ("2.4GHz", ""), *[("2.4GHz", "WPA2/WPA3")] * 3]
 
 
-def test_a_list_that_starts_inside_a_row_does_not_take_the_row_into_its_run() -> None:
+def test_a_row_the_list_started_again_inside_of_carries_no_number_after() -> None:
     proto = GhostESPProtocol()
     first = records(proto, *network(0))
     proto.reset_scan_index()
@@ -132,7 +132,7 @@ def test_a_list_that_starts_inside_a_row_does_not_take_the_row_into_its_run() ->
     after = records(proto, *network(0))
 
     assert [place(one) for one in first + again + after] == [
-        (HOME_MAC, 1, 0), (HOME_MAC, 1, 0), (HOME_MAC, 2, 0)]
+        (HOME_MAC, 1, 0), (HOME_MAC, None, None), (HOME_MAC, 2, 0)]
 
 
 def test_a_restart_the_parser_is_told_of_starts_a_run() -> None:
@@ -314,3 +314,58 @@ def test_a_command_that_empties_the_boards_list_takes_the_numbers_off_the_target
 
     route.conn.feed("ghost> scanap", *network(5), *STATION)
     assert numbers(route) == {HOME_MAC: 5, station: 5}
+
+
+def test_a_row_between_such_a_command_and_its_echo_puts_no_number_on_a_target(route) -> None:
+    station = "AA:BB:CC:DD:EE:F0"
+    route.ingestor.note_command_writing(route.conn.port, "scanap")
+    route.conn.feed(*network(3), *STATION)
+    assert numbers(route) == {HOME_MAC: None, station: None}
+
+    route.conn.feed("ghost> scanap")
+    assert numbers(route) == {HOME_MAC: None, station: None}
+    route.conn.feed(*network(5), *STATION)
+    assert numbers(route) == {HOME_MAC: 5, station: 5}
+
+
+def test_a_row_open_when_the_list_is_cleared_puts_no_number_back_on_its_target(route) -> None:
+    route.conn.feed(*network(3))
+    route.ingestor.note_command_sent(route.conn.port, "clearlist -a")
+    route.conn.feed("     Band: 2.4GHz,")
+    assert numbers(route) == {HOME_MAC: None}
+
+
+def test_a_command_that_was_not_written_holds_no_number_back() -> None:
+    proto = GhostESPProtocol()
+    proto.note_command("scanap")
+    proto.forget_command("scanap")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, 1, 3)]
+
+
+def test_the_echo_of_a_later_command_stands_for_an_echo_that_was_lost() -> None:
+    proto = GhostESPProtocol()
+    proto.note_command("scanap")
+    echo(proto, "list -a")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, 2, 3)]
+
+
+def test_the_echo_of_an_earlier_command_ends_no_wait() -> None:
+    proto = GhostESPProtocol()
+    proto.note_command("list -a")
+    proto.note_command("scanap")
+    proto.parse_line("ghost> list -a")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
+
+
+def test_the_wait_is_for_the_newest_of_two_such_commands_and_outlives_older_notes() -> None:
+    proto = GhostESPProtocol()
+    for n in range(7):
+        proto.note_command(f"select -a {n}")
+    proto.parse_line("ghost> select -a 6")
+    for _ in range(2):
+        proto.note_command("scanap")
+    proto.parse_line("ghost> scanap")
+    [between] = records(proto, *network(3))
+    proto.parse_line("ghost> scanap")
+    [after] = records(proto, *network(3))
+    assert [place(between), place(after)] == [(HOME_MAC, None, None), (HOME_MAC, 3, 3)]
