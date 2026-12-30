@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "bindings": [
+    {"scope": "macros", "id": "macros.reading", "handler": "macros.reading", "classes": ["READ"], "freeText": ["id", "revision", "inputs"]},
+    {"scope": "macros", "id": "macros.play", "handler": "macros.play", "classes": ["READ"], "freeText": ["id", "revision", "inputs"]},
+    {"scope": "macros", "id": "macros.playLab", "handler": "macros.play", "classes": ["TX"], "freeText": ["id", "revision", "inputs"]},
+    {"scope": "macros", "id": "macros.playChange", "handler": "macros.play", "classes": ["WRITES"], "freeText": ["id", "revision", "inputs"]},
+    {"scope": "macros", "id": "macros.playIllegal", "handler": "macros.play", "classes": ["TX"], "freeText": ["id", "revision", "inputs"]}
+  ]
+}

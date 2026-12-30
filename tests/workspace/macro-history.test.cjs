@@ -1,266 +1,233 @@
-'use strict';
+"use strict";
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const dir = path.resolve(__dirname, '../../src/ui/web/workspace');
-const pane = 'pages/operate/macro-history';
-const history = require(path.join(dir, pane + '.js'));
-const manifest = require(path.join(dir, pane + '.json'));
-const routes = require(path.join(dir, 'kit/routes.json'));
-const { createRegistry } = require(path.join(dir, 'kit/registry.js'));
-const catalog = { pages: ['macros'], roles: ['operator', 'viewer'], contexts: ['document'],
-  handlers: manifest.commands.map(c => c.id), capabilities: ['fixture'] };
-const snapshot = { version: 1, revision: 'catalog-1', commands: manifest.commands, disabled: {} };
+// Macros played on simulated boards over the real app, and the runs under History.
 
-function sample() {
-  const steps = [
-    { command: 'private-line', masked_command: 'Read sample status', delay_ms: 0,
-      masked_response: 'Ready', status: 'confirmed' },
-    { command: 'private-line', masked_command: 'Sample input [masked]', delay_ms: 250,
-      expected_response: 'private-response', status: 'sent' },
-    { command: 'private-line', delay_ms: 500, expected_response: '', status: 'uncertain' },
-    { masked_command: 'Finish sample', delay_ms: 100, expected_response: '', status: 'unsent' },
-  ];
-  const run = { id: 'Run 24', macro: 'Timing check', port: 'Demo A', speed: 1,
-    started: '12:04:10 UTC', ended: '12:04:11 UTC', sent: 2, confirmed: 1, dropped: 0,
-    danger: 'lab-only', steps, progress: { step: 2, total: 4, message: 'private-line' },
-    done: { success: false, message: 'private-response' }, variables: { CHANNEL: 'private-value' } };
-  const macro = { id: 'sample', name: 'Timing check', device_protocol: 'Sample', secured: true,
-    danger: 'lab-only', steps: steps.map(({ status, ...step }) => step) };
-  return {
-    synthetic: true, selected: 'sample', port: 'Demo A',
-    ports: [{ port: 'Demo A', connected: true }, { port: 'Demo B', connected: false }],
-    macros: [macro, { id: 'bad', name: 'Unreadable sample', error: 'private-line' }],
-    files: [{ id: 'draft', name: 'Reviewed sample' }],
-    history: [run, { id: 'Run 23', macro: 'Timing check', status: 'cancelled', steps: [] }],
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {join} = require("node:path");
+const {open} = require("./panel-page.cjs");
+
+const MACROS = "/work/operate/macros";
+
+async function desk(t, path = MACROS) {
+  const view = await open(t, {server: "tests.workspace.macros_board_shell", path, hasTouch: true});
+  const section = (page, name) =>
+    page.locator("#document section", {has: page.getByRole("heading", {name, exact: true})}).last();
+  const at = page => {
+    const play = section(page, "Play");
+    const press = name => play.getByRole("button", {name, exact: true}).tap();
+    return {
+      page, play, press,
+      runs: section(page, "Runs"),
+      dialog: page.locator("dialog[open]"),
+      confirm: () => page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true}).tap(),
+      steps: play.getByRole("list", {name: "Steps on this board"}).getByRole("listitem"),
+      status: words => play.getByRole("status").filter({hasText: words}).waitFor(),
+      async choose(macro, board = "COM7") {
+        await play.getByRole("combobox", {name: "Macro", exact: true}).selectOption({label: macro});
+        await play.getByRole("combobox", {name: "Board", exact: true}).selectOption(board);
+      }
+    };
   };
+  return {view, at, ...at(view.page), wire: () => view.tell({}),
+    history: async () => at(await view.tab(MACROS + "?pane=history"))};
 }
 
-test('History belongs to Macros and all commands require the preview registry', () => {
-  const operate = routes.stages.find(s => s.id === 'operate');
-  assert.equal(operate.pages.find(p => p.slug === manifest.page).panes.history, manifest.slug);
-  const registry = createRegistry(snapshot, catalog);
-  const current = { context: 'document', host: 'browser', role: 'operator', capabilities: { fixture: true } };
-  assert.deepEqual(registry.commands.map(c => c.label), ['Load File...', 'Delete', 'Refresh List',
-    'Refresh', 'Record', 'Stop', 'Play', 'Play', 'Play', 'Save']);
-  for (const command of registry.commands) {
-    assert.equal(command.page, 'macros');
-    assert.equal(command.id, command.handler);
-    assert.equal(registry.reason(command.id, current), null);
-    assert.ok(registry.reason(command.id, { ...current, capabilities: {} }));
-    assert.equal(!registry.reason(command.id, { ...current, role: 'viewer' }), command.dangerClass[0] === 'READ');
+async function shoot(page, name) {
+  if (!process.env.CC_PICTURES) return;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 900});
+    await page.screenshot({path: join(process.env.CC_PICTURES, `${name}-${width}.png`), fullPage: true});
   }
-  assert.deepEqual(registry.commands.filter(c => c.label === 'Play').map(c => c.qualifiers),
-    [[], ['lab-only'], ['illegal-tx']]);
-  assert.deepEqual(registry.commands.find(c => c.label === 'Delete').dangerClass, ['ERASES']);
-  assert.deepEqual(registry.commands.find(c => c.label === 'Stop').dangerClass, ['STOP']);
-});
+  await page.setViewportSize({width: 1280, height: 900});
+}
 
-test('only masked step fields reach the grid, including copy and filter data', () => {
-  const run = sample().history[0];
-  const rows = history.rows(run.steps);
-  assert.doesNotMatch(JSON.stringify(rows), /private-/);
-  assert.equal(rows[0].delay, 0);
-  assert.equal(rows[1].response, 'Masked');
-  assert.equal(rows[2].command, 'Masked');
-  assert.deepEqual(rows.map(r => r.result), ['Confirmed', 'Sent', 'Uncertain write', 'Not sent']);
-  assert.equal(history.rows([{}])[0].delay, null);
-});
-
-test('legacy progress starts at zero and unknown or uncertain steps stay explicit', () => {
-  const run = sample().history[0];
-  assert.equal(history.progress(run), 'Step 3 of 4');
-  assert.equal(history.progress({ progress: { step: 0, total: 1 } }), 'Step 1 of 1');
-  for (const step of [-1, 1, undefined]) {
-    assert.equal(history.progress({ progress: { step, total: 1 } }), 'Step unknown');
+async function until(check) {
+  for (const end = Date.now() + 8000; ;) {
+    if (await check()) return;
+    assert.ok(Date.now() < end, "it did not happen in time");
+    await new Promise(done => setTimeout(done, 50));
   }
-  assert.match(history.outcome(run), /Uncertain write/);
-  assert.equal(history.outcome({ done: { success: true } }), 'Playback complete');
-  assert.equal(history.outcome({ done: { success: false } }), 'Playback failed');
-  assert.equal(history.outcome({ status: 'cancelled', done: { success: false } }), 'Playback cancelled');
-  assert.equal(history.outcome({ status: 'stopping' }), 'Stopping · cancellation requested');
-  assert.equal(history.outcome({ message: 'private-message' }), 'State unknown');
+}
+
+test("each step's class is read on the chosen board before the macro is played", async t => {
+  const {view, page, play, runs, press, dialog, confirm, steps, status, choose, wire} = await desk(t);
+  await choose("Survey");
+  const start = play.getByRole("button", {name: /^Play\b/});
+  assert.ok(await start.isDisabled(), "nothing plays before it was checked");
+  await press("Check steps");
+  await status("Checked on COM7. Nothing was sent yet.");
+  assert.deepEqual(await steps.allTextContents(),
+    ["scanap READ", "settings -r WRITES", "attack -t deauth TX · lab-only"]);
+  assert.equal(await start.textContent(), "Play · TX · lab-only");
+  await shoot(page, "play");
+
+  // A reading speaks for one board only.
+  await play.getByRole("combobox", {name: "Board", exact: true}).selectOption("COM8");
+  assert.equal(await steps.count(), 0);
+  assert.ok(await start.isDisabled());
+  await play.getByRole("combobox", {name: "Board", exact: true}).selectOption("COM7");
+  await press("Check steps");
+  await status("Checked on COM7.");
+
+  await start.tap();
+  await dialog.getByText(/Plays “Survey” on COM7 at 1 times the recorded speed/).waitFor();
+  assert.match(await dialog.textContent(), /2\. settings -r · WRITES.*3\. attack -t deauth · TX · lab-only/s);
+  await shoot(page, "play-review");
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).tap();
+  await status("Not played.");
+  assert.deepEqual((await wire()).COM7, []);
+
+  await start.tap();
+  await confirm();
+  await status("“Survey” started on COM7. History shows how it ends.");
+  await until(async () => (await wire()).COM7.length === 3);
+  assert.deepEqual((await wire()).COM7, ["scanap\n", "settings -r\n", "attack -t deauth\n"]);
+  assert.deepEqual((await wire()).COM8, []);
+
+  await play.getByRole("link", {name: "History"}).tap();
+  const row = runs.getByRole("row", {name: /Survey/});
+  await row.filter({hasText: "Played"}).waitFor();
+  assert.match(await row.textContent(), /COM7.*1, 2 and 3 of 3/s);
+  await shoot(page, "history");
+  await page.reload();
+  await row.waitFor();
+  assert.deepEqual(view.errors, []);
 });
 
-test('offline shell masks history, reviews actions, cancels and rejects stale results', async t => {
-  const { chromium } = require('playwright-core');
-  const { withOfflinePage } = require('./headless.cjs');
-  const browser = await chromium.launch({ channel: 'chrome', headless: true,
-    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-  t.after(() => browser.close());
-  const read = file => fs.readFileSync(path.join(dir, file), 'utf8');
-  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-  const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 } },
-    { html, fixtures: {}, mount() {} }, async page => {
-      for (const file of ['kit/tokens', 'kit/frame', 'kit/grid', pane]) {
-        await page.addStyleTag({ content: read(file + '.css') });
-      }
-      for (const file of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', pane]) {
-        await page.addScriptTag({ content: read(file + '.js') });
-      }
-      await page.evaluate(({ catalog, snapshot, fixture }) => {
-        const start = { documentId: 'sample', revision: 1, host: 'browser', role: 'operator',
-          session: 'Offline simulation', connected: true, page: 'Macros',
-          breadcrumb: 'Operate / Macros / History', devices: [], document: {} };
-        const frame = WorkspaceFrame.mount(document, {
-          fetch: async () => ({ status: 503, json: async () => ({ error: 'Simulation only' }) }),
-        });
-        let revision = 1;
-        frame.update(start);
-        document.querySelector('.stage').hidden = true;
-        const heading = document.createElement('h3');
-        heading.textContent = 'Operate';
-        document.querySelector('#page-name').before(heading);
-        window.calls = [];
-        window.queried = [];
-        window.view = WorkspaceRoutes.mountComponent(CCMacroHistory, document.querySelector('#document'), {
-          ...start, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-          requestStop: frame.requestStop,
-          emit(event) {
-            if (event.type === 'status') frame.update({ ...start, revision: ++revision,
-              document: { shown: event.matched, total: event.total, selected: event.selected,
-                dropped: event.dropped } });
-          },
-          queryFixture(url, query, rows) {
-            if (url !== '/api/work/query') throw Error('Unexpected query');
-            queried.push({ query, rows });
-            return { revision: query.revision, requestRevision: query.requestRevision, valid: true,
-              page: rows, total: rows.length, matched: rows.length, nextCursor: null };
-          },
-          simulate(event) {
-            calls.push(event);
-            if (window.hold) return new Promise(resolve => window.finish = resolve);
-            return window.reply;
-          },
-        });
-      }, { catalog, snapshot, fixture: sample() });
-      const area = page.locator('.macro-history');
-      const button = name => area.getByRole('button', { name, exact: true });
-      const dialog = area.getByRole('dialog');
-      const play = button('Play · TX · lab-only');
-      const status = area.locator('.mh-notice');
-      const key = name => page.keyboard.press(name);
-      const focused = locator => locator.evaluate(el => el === document.activeElement);
-      let revision = 1;
-      const update = (fixture, role = 'operator') => page.evaluate(next => view.update(next),
-        { documentId: 'sample', revision: ++revision, fixture, role });
-      const fits = async () => assert.deepEqual(await area.evaluate(el =>
-        [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
-          .filter(n => !n.closest('.cg-viewport') && n.clientWidth && n.scrollWidth > n.clientWidth)
-          .map(n => n.className || n.tagName)), []);
-      await area.locator('[role=gridcell][tabindex="0"]').focus();
-      await key('ArrowRight');
-      assert.equal(await focused(area.getByRole('gridcell', { name: 'Read sample status' })), true);
-      await key('Space');
-      await key('ArrowDown');
-      assert.equal(await focused(area.getByRole('gridcell', { name: 'Sample input [masked]' })), true);
-      assert.match(await area.innerText(), /Step 3 of 4/);
-      assert.equal(await area.locator('.mh-facts div').filter({ hasText: 'Dropped' }).locator('dd').innerText(), '0');
-      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(queried) + document.body.innerHTML), /private-/);
-      await fits();
-      const proof = await page.screenshot();
-      await area.getByRole('combobox', { name: 'Show', exact: true }).selectOption('Run 23');
-      assert.equal(await area.getByRole('heading', { name: 'Playback cancelled' }).count(), 1);
-      assert.equal(await page.evaluate(() => calls.length), 0);
+test("two presses of Play start one run", async t => {
+  const {view, play, press, status, choose, wire} = await desk(t);
+  await choose("Quiet", "COM8");
+  await press("Check steps");
+  await status("Checked on COM8.");
+  const box = await play.getByRole("button", {name: "Play · READ"}).boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await view.page.touchscreen.tap(x, y);
+  await view.page.touchscreen.tap(x, y);
+  await status("“Quiet” started on COM8.");
+  await until(async () => (await wire()).COM8.length === 1);
+  assert.equal(view.invokes.filter(item => item.id === "macros.play").length, 1);
+});
 
-      await area.getByLabel('TARGET_SSID:').fill('private-value');
-      await area.getByRole('combobox', { name: 'Speed:' }).selectOption('2');
-      await play.focus();
-      await key('Enter');
-      assert.equal(await focused(button('Cancel')), true);
-      assert.match(await dialog.innerText(), /Arm this macro\?[\s\S]*TARGET_SSID/);
-      assert.doesNotMatch(await dialog.innerText(), /private-/);
-      await key('Escape');
-      assert.equal(await focused(play), true);
-      await key('Enter');
-      await page.evaluate(() => document.dispatchEvent(new CustomEvent('deviceChanged')));
-      assert.equal(await dialog.count(), 0);
-      assert.equal(await play.isDisabled(), true);
-      assert.match(await area.innerText(), /No Port/);
-      await area.getByRole('combobox', { name: 'Port:' }).selectOption('Demo B');
-      assert.match(await area.innerText(), /Not Connected/);
-      await area.getByRole('combobox', { name: 'Port:' }).selectOption('Demo A');
-      await play.click();
-      await update(sample());
-      assert.equal(await dialog.count(), 0);
-      assert.equal(await page.evaluate(() => calls.length), 0);
+test("a value is asked for, sent, and shown nowhere", async t => {
+  const {view, page, play, press, confirm, status, choose, wire, history} = await desk(t);
+  await choose("Join lab");
+  assert.equal(await play.getByLabel("SECRET_1").getAttribute("type"), "password");
+  await play.getByLabel("NAME").fill("TESTONLY_41877");
+  await press("Check steps");
+  await status("Give a value for SECRET_1, then check again.");
+  assert.ok(await play.getByRole("button", {name: "Play", exact: true}).isDisabled());
+  await play.getByLabel("SECRET_1").fill("TESTONLY_90215");
+  await press("Check steps");
+  await status("Checked on COM7.");
+  await play.getByRole("button", {name: /^Play\b/}).tap();
+  if (await page.locator("dialog[open]").isVisible()) await confirm();
+  await status("started on COM7");
+  await until(async () => (await wire()).COM7.length === 2);
+  assert.deepEqual((await wire()).COM7, ["ssid -a -n TESTONLY_41877\n", "select -a TESTONLY_90215\n"]);
+  await page.getByRole("button", {name: "Raw", exact: true}).tap();
+  assert.doesNotMatch(await page.locator("body").textContent(), /TESTONLY/);
+  const past = await history();
+  await past.runs.getByRole("row", {name: /Join lab/}).filter({hasText: "Played"}).waitFor();
+  assert.doesNotMatch(await past.page.locator("body").textContent(), /TESTONLY/);
+  for (const {reply} of view.invokes) assert.doesNotMatch(JSON.stringify(reply), /TESTONLY/);
+  assert.deepEqual(view.errors, []);
+});
 
-      await area.getByLabel('CHANNEL:').fill('private-value');
-      await play.click();
-      await page.evaluate(() => window.reply = { status: 'started' });
-      await key('Tab');
-      await key('Enter');
-      assert.equal(await status.textContent(), 'Playback started');
-      assert.deepEqual(await page.evaluate(() => calls[0].request),
-        { macro: 'sample', port: 'Demo A', speed: 1, inputs: 'CHANNEL' });
-      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(calls)), /private-/);
+test("a stop ends a macro that waits, and History follows it", async t => {
+  const {view, page, press, status, choose, wire, history} = await desk(t);
+  await choose("Long");
+  await press("Check steps");
+  await status("Checked on COM7.");
+  await press("Play · READ");
+  await status("started on COM7");
+  const past = await history();
+  const row = past.runs.getByRole("row", {name: /Long/});
+  await row.filter({hasText: "Playing"}).waitFor();
+  await shoot(past.page, "history-playing");
+  await page.bringToFront();
+  await press("Stop playback");
+  await status("Every macro that plays was asked to stop.");
+  // The list follows the run without a press.
+  await past.page.bringToFront();
+  await row.filter({hasText: "Ended early"}).waitFor();
+  assert.match(await row.textContent(), /1 and 3 of 3/);
+  await until(async () => (await wire()).COM7.includes("stopscan\n"));
+  assert.ok(!(await wire()).COM7.includes("info\n"));
+  assert.deepEqual(view.errors, []);
+});
 
-      const running = sample();
-      running.active = 'Run 25';
-      running.history.push({ id: running.active, status: 'running', port: 'Demo A' });
-      await update(running);
-      assert.equal(await play.isDisabled(), true);
-      await page.evaluate(() => window.reply = { status: 'stopping' });
-      await button('Stop').click();
-      assert.equal(await page.evaluate(() => calls.at(-1).request.target), 'Run 25');
-      assert.match(await status.textContent(), /Stopping/);
-      assert.doesNotMatch(await status.textContent(), /stopped/i);
+test("a stop is not held up by a play whose reply is still out, and the toolbar has one", async t => {
+  const {view, page, press, status, choose, wire} = await desk(t);
+  await choose("Long");
+  await press("Check steps");
+  await status("Checked on COM7.");
+  const reply = view.hold(event => event.id === "macros.play" && event.status === 200);
+  await press("Play · READ");
+  await reply.arrived;
+  await until(async () => (await wire()).COM7.length === 1);
+  await page.locator("#tools").getByRole("button", {name: "Stop", exact: true}).tap();
+  await until(async () => (await wire()).COM7.includes("stopscan\n"));
+  reply.release();
+  assert.ok(view.invokes.some(item => item.id === "macros.stop" && item.status === 200));
+  assert.deepEqual(view.errors, []);
+});
 
-      await update(sample());
-      await button('Delete · ERASES').click();
-      assert.equal(await focused(button('Cancel')), true);
-      await key('Enter');
-      assert.equal(await page.evaluate(() => calls.length), 2);
-      await button('Load File...').click();
-      assert.equal(await dialog.getAttribute('aria-label'), 'Load Macro');
-      await page.evaluate(() => window.reply = { error: 'private-line' });
-      await button('Load').click();
-      assert.match(await status.textContent(), /Load Error/);
-      assert.equal(await button('Play · WRITES').isDisabled(), true);
-      await update(sample());
-      const recording = sample();
-      recording.recording = { port: 'Demo A', steps: 0, dropped: 0 };
-      await page.evaluate(reply => window.reply = reply,
-        { status: 'recording', fixture: recording, revision: ++revision });
-      await button('Record · WRITES').click();
-      await dialog.getByRole('button', { name: 'Record · WRITES' }).click();
-      assert.match(await area.innerText(), /Recording\.\.\. · Demo A · 0 steps · 0 dropped/);
-      assert.equal(await play.isDisabled(), true);
-      await page.evaluate(reply => window.reply = reply,
-        { status: 'recorded', fixture: sample(), revision: ++revision });
-      await button('Stop').click();
-      assert.equal(await page.evaluate(() => calls.at(-1).request.target), 'recording');
-      assert.equal(await status.innerText(), 'Recording stopped');
-      await page.evaluate(() => window.reply = { error: 'private-message' });
-      for (const label of ['Save · WRITES', 'Delete · ERASES']) {
-        await button(label).click();
-        await dialog.getByRole('button', { name: label }).click();
-        assert.ok((await status.innerText()).startsWith(label.split(' ')[0] + ' Error'));
-        assert.equal(await play.isEnabled(), true);
-      }
-      await page.evaluate(() => window.hold = true);
-      await button('Refresh List').click();
-      await update(sample(), 'viewer');
-      await page.evaluate(() => finish({ status: 'saved' }));
-      assert.equal(await status.textContent(), '');
-      assert.equal(await area.locator('input[type=password]').count(), 0);
-      assert.equal(await play.count(), 0);
-      await update(sample());
-      await page.setViewportSize({ width: 512, height: 480 });
-      await fits();
-      await play.click();
-      await fits();
-      await key('Control+Shift+F12');
-      assert.equal(await dialog.count(), 0);
-      await update({ synthetic: true, status: 'denied' });
-      assert.match(await area.innerText(), /Access denied/);
-      assert.doesNotMatch(await area.innerText(), /Timing check/);
-      await page.evaluate(() => view.destroy());
-      assert.equal(await area.count(), 0);
-      return proof;
-    });
-  if (process.env.MACRO_HISTORY_PROOF) fs.writeFileSync(process.env.MACRO_HISTORY_PROOF, png);
+test("a play whose reply is lost sends the person to the runs", async t => {
+  const {view, page, press, status, choose, history} = await desk(t);
+  await choose("Quiet");
+  await press("Check steps");
+  await status("Checked on COM7.");
+  await page.route("**/api/work/invoke", async route => {
+    await view.tell({});
+    await route.abort();
+  }, {times: 1});
+  await press("Play · READ");
+  await status("The app cannot tell whether “Quiet” started. Open History and look at Runs");
+  const past = await history();
+  await past.runs.getByText("No macro was played yet.").waitFor();
+});
+
+test("a macro changed in the list ends the check", async t => {
+  const {view, play, press, steps, status, choose, wire} = await desk(t);
+  await choose("Quiet");
+  await press("Check steps");
+  await status("Checked on COM7.");
+  await view.tell({put: {quiet: {name: "Quiet", commands: ["attack -t deauth"]}}});
+  await press("Play · READ");
+  await status("Not played. This macro was changed after you checked it.");
+  assert.deepEqual((await wire()).COM7, []);
+  await view.page.getByRole("button", {name: "Reload list"}).tap();
+  await until(async () => await steps.count() === 0);
+  await press("Check steps");
+  await status("Checked on COM7.");
+  assert.equal(await play.getByRole("button", {name: /^Play\b/}).textContent(), "Play · TX · lab-only");
+});
+
+test("a recording goes to the editor and is kept while the editor is busy", async t => {
+  const {view, page, confirm, dialog} = await desk(t);
+  const library = page.locator("#document section", {
+    has: page.getByRole("heading", {name: "Saved macros", exact: true})}).last();
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  await library.getByLabel(/board/i).first().selectOption({index: 1}).catch(() => {});
+  await library.getByRole("button", {name: /^Record/}).tap();
+  await dialog.getByText(/Every line sent to it from any page becomes a step/).waitFor();
+  await confirm();
+  await library.getByText(/^Recording from COM\d/).waitFor();
+  await shoot(page, "recording");
+  const port = (await library.getByText(/^Recording from COM\d/).textContent()).match(/COM\d/)[0];
+  await view.tell({type: [[port, "scanap"], [port, "stopscan"]]});
+  await editor.getByLabel("Name").fill("Mine");
+  await library.getByRole("button", {name: "Stop and keep"}).tap();
+  await editor.getByText(/Discard them and edit the recording\?/).waitFor();
+  await editor.getByRole("button", {name: "Keep editing"}).tap();
+  assert.equal(await editor.getByLabel("Name").inputValue(), "Mine");
+  await library.getByRole("button", {name: "Put it in the editor again"}).tap();
+  await editor.getByRole("button", {name: "Discard changes"}).tap();
+  await editor.getByText("This recording is not saved yet.").waitFor();
+  const steps = editor.getByRole("group", {name: /^Step \d+$/});
+  assert.equal(await steps.count(), 2);
+  assert.equal(await steps.nth(0).getByLabel("Command").inputValue(), "scanap");
+  assert.equal(await steps.nth(1).getByLabel("Command").inputValue(), "stopscan");
+  assert.deepEqual(view.errors, []);
 });

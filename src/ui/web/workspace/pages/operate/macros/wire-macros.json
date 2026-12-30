@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "extends": "macros",
+  "name": "wire-macros",
+  "title": "Play",
+  "commands": [
+    {
+      "id": "macros.reading", "label": "Check macro", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "Check macro · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macros.reading",
+      "requestSchema": {"id": "string", "revision": "string", "port": "string", "speed": "number", "inputs": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "macro-reading", "redact": ["inputs"]}]
+    },
+    {
+      "id": "macros.play", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "Play macro · READ"], "shortcut": null,
+      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macros.play",
+      "requestSchema": {"id": "string", "revision": "string", "port": "string", "speed": "number", "inputs": "string"},
+      "confirmation": "none",
+      "outputs": [{"type": "serial-line", "redact": ["inputs"]}]
+    },
+    {
+      "id": "macros.playLab", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "Play macro · TX · lab-only"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["lab-only"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macros.play",
+      "requestSchema": {"id": "string", "revision": "string", "port": "string", "speed": "number", "inputs": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": ["inputs"]}]
+    },
+    {
+      "id": "macros.playChange", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "Play macro · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macros.play",
+      "requestSchema": {"id": "string", "revision": "string", "port": "string", "speed": "number", "inputs": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": ["inputs"]}]
+    },
+    {
+      "id": "macros.playIllegal", "label": "Play", "page": "macros",
+      "menuPath": ["Run", "Operate", "Macros", "Play macro · TX · illegal-tx"], "shortcut": null,
+      "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "macros.play",
+      "requestSchema": {"id": "string", "revision": "string", "port": "string", "speed": "number", "inputs": "string"},
+      "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": ["inputs"]}]
+    }
+  ]
+}

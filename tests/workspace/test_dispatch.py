@@ -587,7 +587,8 @@ UNASKED = {
     "ble.startSurvey", "broadcast.line", "broadcast.lineIllegal", "broadcast.lineLab",
     "broadcast.transmit", "broadcast.transmitIllegal", "broadcast.transmitLab",
     "console.sendChange", "console.sendIllegal", "console.sendLab", "drive.begin", "hosts.run",
-    "inventory.driveStart", "library.resume", "mesh.send", "scanners.check",
+    "inventory.driveStart", "library.resume", "macros.playChange", "macros.playIllegal",
+    "macros.playLab", "mesh.send", "scanners.check",
     "scanners.close-pairing", "scanners.identify", "scanners.pair", "surveySession.start",
     "terminal.lineChange", "terminal.lineIllegal", "terminal.lineLab",
 }

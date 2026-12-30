@@ -107,6 +107,7 @@ def _firmwares() -> list[dict[str, str]]:
 def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callable,
              requires_csrf: Callable, requires_csrf_header: Callable,
              json_body: Callable[[], dict], audit: Callable[..., None]) -> None:
+    app.extensions["cc_macros"] = recorder
 
     def answered(view):
         @functools.wraps(view)

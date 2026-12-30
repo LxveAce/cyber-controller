@@ -242,7 +242,7 @@
     function take(next, sure = false) {
       if (dirty() && !sure) {
         asked.textContent = "The editor has changes that are not saved. Discard them and " +
-          (next ? "edit “" + next.name + "”?" : "start a new macro?");
+          (!next ? "start a new macro?" : next.name ? "edit “" + next.name + "”?" : "edit the recording?");
         ask.hidden = false;
         drop.onclick = () => take(next, true);
         drop.focus();

@@ -102,8 +102,11 @@ def test_the_page_is_this_one_and_every_command_of_it_answers(page):
     own = {item["id"] for item in snapshot["commands"] if item["page"] == "macros"
            and item["id"].startswith("macros.")}
     assert own == {"macros.list", "macros.open", "macros.import", "macros.save", "macros.copy",
-                   "macros.delete"}
-    assert not own & snapshot["disabled"].keys(), snapshot["disabled"]
+                   "macros.delete", "macros.record", "macros.keep", "macros.stop", "macros.runs",
+                   "macros.reading", "macros.play", "macros.playLab", "macros.playIllegal",
+                   "macros.playChange"}
+    # The runs stand in the history pane, and only there.
+    assert own & snapshot["disabled"].keys() == {"macros.runs"}, snapshot["disabled"]
 
 
 def test_the_list_names_each_macro_what_was_left_out_and_where_a_new_one_goes(page):

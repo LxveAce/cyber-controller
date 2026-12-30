@@ -1,4 +1,4 @@
-"""Saved macros: the list, opening and importing one, saving and deleting.
+"""Macros: the saved ones, recording a new one, and the runs of this session.
 
 Every command asks the route the older page uses. It judges the macro, keeps the file, words the
 refusal and writes the activity record. What this module adds is the review. A step can hold a
@@ -11,6 +11,7 @@ import json
 import re
 import secrets
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -25,14 +26,23 @@ from src.core.macro_catalog import (
     MAX_NAME,
     MAX_PROTOCOL,
 )
-from src.core.macro_recorder import MAX_DELAY_MS, MAX_STEPS
+from src.core.macro_recorder import (
+    MAX_DELAY_MS,
+    MAX_STEPS,
+    RUNS_KEPT,
+    MacroRun,
+    RunState,
+    _numbers,
+)
 from src.security import secure_store
 from src.ui.web import macro_api
 
 from ..kit import staging
 from ..kit.commands import (
     ERASES,
+    STOP,
     WRITES,
+    Board,
     FileRef,
     Key,
     Limit,
@@ -42,6 +52,7 @@ from ..kit.commands import (
     Paged,
     Panel,
     Refused,
+    Reply,
     Shown,
     Sift,
     Subject,
@@ -54,9 +65,13 @@ from ..kit.listing import listed
 from ..kit.web_context import STAGED
 
 # The kit draws an offer only for a command of the same panel, and only a panel it draws can take
-# a file or keep its replies out of Raw. So Open and Import are here and not with the editor.
+# a file or keep its replies out of Raw. So Open, Import and a finished recording are here and not
+# with the editor.
 library = Panel("macros", "library", "Saved macros")
 editor = Panel("macros", "editor", "Editor", drawn="page")
+runs = Panel("macros", "runs", "Runs", scope="macro-history", above="wire-macros", note=(
+    f"The macros played since the app started, up to the last {RUNS_KEPT} that ended. The list "
+    "is empty again after a restart."))
 
 CONTEXT = ("document",)
 MENU = ("Tools", "Operate", "Macros")
@@ -147,6 +162,14 @@ class Firmware:
 
 
 @dataclass(frozen=True)
+class Playable:
+    id: str
+    revision: str
+    name: str
+    inputs: list[str]
+
+
+@dataclass(frozen=True)
 class Library:
     store: Annotated[str, Shown(label="")]
     recording: Annotated[str | None, Shown(label="Recording", empty="Nothing is being recorded.")]
@@ -155,6 +178,8 @@ class Library:
     skipped: Annotated[list[str], Shown(label="Files left out", empty="", tone="warning")]
     # The editor offers these. Reading them again for it would be a second list.
     firmwares: Annotated[list[Firmware], Shown(label="", view="macro-editor")]
+    # Play chooses from every macro, whatever the table above is filtered to.
+    playable: Annotated[list[Playable], Shown(label="", view="macro-play")]
 
 
 @dataclass(frozen=True)
@@ -189,6 +214,43 @@ class Stored:
     open: Offer
     # A review shows the request without the fields the reply withholds. This name is the draft's.
     macro: Annotated[str, Shown(hidden=True)] = ""
+
+
+@dataclass(frozen=True)
+class RecordFrom:
+    port: Annotated[Board, Shown(label="Record from")]
+
+
+@dataclass(frozen=True)
+class RecordingBoard:
+    board: Annotated[str, Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class NoInput:
+    pass
+
+
+@dataclass(frozen=True)
+class StopAsked:
+    said: Annotated[str, Shown(label="")]
+
+
+@dataclass(frozen=True)
+class RunRow:
+    id: str
+    macro: str
+    board: str
+    started: str
+    state: str
+    ending: Annotated[str, Shown(label="How it ended", empty="Not ended yet")]
+    sent: Annotated[str, Shown(label="Steps sent", empty="None")]
+    unsent: Annotated[str, Shown(label="Steps not sent", empty="None")]
+
+
+@dataclass(frozen=True)
+class RunsKept:
+    runs: Annotated[list[RunRow], Shown(label="", empty="No macro was played yet.")]
 
 
 @dataclass(frozen=True)
@@ -395,4 +457,90 @@ def list_macros(call, request: Ask) -> Library:
         _store(data["store"]), _recording(data["recording"]), listed(rows, request.sift),
         [f"{entry['name']}: {entry['warning']}" for entry in data["macros"] if "warning" in entry],
         [f"{item['file']}: {item['reason']}" for item in data["skipped"]],
-        [Firmware(**item) for item in data["firmwares"]])
+        [Firmware(**item) for item in data["firmwares"]],
+        [Playable(entry["id"], entry["revision"], entry["name"], entry["variables"])
+         for entry in data["macros"]] if acts else [])
+
+
+def _record_review(call, request):
+    port = request.port.port
+    return (f"Records what is sent to {port}. Every line sent to it from any page becomes a step "
+            "until you press Stop and keep. Recording sends nothing itself.\nA password the app "
+            "recognises becomes a name it asks for when the macro is played. Any other text is "
+            "kept as it was typed.")
+
+
+@library.action("macros.record", WRITES, label="Record", menu=MENU, context=CONTEXT,
+                review=_record_review)
+def record(call, request: RecordFrom) -> RecordingBoard:
+    _ask("api_macros_record_start", "/record/start",
+         body=json.dumps({"port": request.port.port}).encode())
+    return RecordingBoard(request.port.port)
+
+
+# In Tools: the toolbar's Stop presses the first Run command whose label starts with Stop, and that
+# is the one that stops a macro.
+@library.action("macros.keep", STOP, label="Stop and keep", menu=MENU, context=CONTEXT)
+def keep(call, request: NoInput) -> Opened:
+    # Only the editor's page can take the draft, and a recording that was handed out is gone.
+    if call.scope != "macros":
+        raise Refused("conflict", "Open Macros and stop the recording there, where the editor can "
+                                  "take it. It goes on until then.")
+    data = _ask("api_macros_record_stop", "/record/stop", body=b"{}")
+    notes = ["This recording is not saved yet."]
+    if data["dropped"]:
+        notes.append(f"{_count(data['dropped'], 'line')} did not fit and "
+                     f"{'was' if data['dropped'] == 1 else 'were'} left out.")
+    return _loaded(data["macro"], notes)
+
+
+def _recorder():
+    return current_app.extensions["cc_macros"]
+
+
+# Not with the runs: those stand in the history pane only, and a macro must stop from the page where
+# it was started too. The play panel draws it beside its own button.
+@editor.action("macros.stop", STOP, label="Stop playback", menu=("Run", "Operate", "Macros"),
+               context=CONTEXT)
+def stop(call, request: NoInput) -> StopAsked:
+    plays = any(run.state is not RunState.ENDED for run in _recorder().runs())
+    _ask("api_macros_stop", "/stop", body=b"{}")
+    return StopAsked("Every macro that plays was asked to stop. A step that was already on its way "
+                     "may still arrive, and the macro's stop steps follow." if plays else
+                     "No macro was playing.")
+
+
+# A run's own words show the step that may have gone with its values filled in, and those can be
+# anything a person typed.
+_MAY_HAVE_GONE = re.compile(
+    r"Step (\d+) of \d+ may have reached the board(: .*)\. Sending it failed,", re.S)
+
+
+def _run_row(run: MacroRun) -> RunRow:
+    outcome = run.outcome
+    state, ending, sent, unsent = "Playing", "", [], []
+    if run.state is RunState.STOPPING:
+        state = "Stopping"
+    elif run.state is RunState.ENDED and outcome is None:
+        state, ending = "Did not start", "The app could not start it. Nothing was sent."
+        unsent = range(1, run.total + 1)
+    elif run.state is RunState.ENDED:
+        state, ending = "Played" if outcome.ok else "Ended early", outcome.message
+        sent, unsent = outcome.sent, outcome.not_sent
+        if gone := _MAY_HAVE_GONE.search(ending):
+            ending = ending[:gone.start(2)] + ending[gone.end(2):]
+            unsent = [number for number in unsent if number != int(gone[1])]
+        elif ending.startswith("Playback error"):
+            ending = "The app failed between two steps. The log says how."
+    return RunRow(
+        f"{run.port}:{run.started}", run.name, run.port,
+        datetime.fromtimestamp(run.started, UTC).strftime("%Y-%m-%d %H:%M:%S UTC"), state, ending,
+        f"{_numbers(list(sent))} of {run.total}" if sent else "",
+        _numbers(list(unsent)) if unsent else "")
+
+
+@runs.query("macros.runs", label="Reload runs", menu=MENU, context=CONTEXT, load="open")
+def list_runs(call, request: NoInput) -> Reply[RunsKept]:
+    kept = _recorder().runs()
+    playing = any(run.state is not RunState.ENDED for run in kept)
+    return Reply(RunsKept([_run_row(run) for run in kept]), again=1 if playing else None)
