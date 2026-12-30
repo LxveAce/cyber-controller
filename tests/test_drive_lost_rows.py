@@ -75,7 +75,7 @@ def drive(tmp_path):
     ctx = SimpleNamespace(service=services.get, health=None, load_settings=dict, hub=FieldHub())
     engine = service.build(ctx)
     session = engine.start({"sources": ["boards"]})
-    engine._uploads.offer = Mock(side_effect=lambda store, saved, asked: saved)
+    engine._uploads.offer = Mock(side_effect=lambda saved, asked: saved)
     yield engine, session.id, boards.stop, store
     engine.close()
 

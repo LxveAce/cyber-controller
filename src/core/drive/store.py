@@ -15,6 +15,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import count, islice
 from pathlib import Path, PureWindowsPath
+from stat import S_ISREG
 from threading import RLock
 from typing import NamedTuple
 
@@ -23,6 +24,8 @@ from src.core.field import files, streams
 from src.core.field.codec import Page, filename, integer, pattern
 from src.core.field.drive import DrivePart, DriveSession
 from src.core.field.source import FileKind, SourceFile
+
+from . import session_files
 
 _BACKUP = re.compile(r"([a-z_]+)\.([1-9][0-9]*)\.bak", re.IGNORECASE | re.ASCII)
 _PART = re.compile(r"part-([0-9]{5,})\.jsonl")
@@ -50,9 +53,48 @@ def _attachment(folder: Path, name: str) -> Path:
     filename(name)
     if name.endswith((" ", ".")) or any(c in name for c in '<>"|?*'):
         raise ValueError("invalid file name")
-    if PureWindowsPath(name).is_reserved():
+    if PureWindowsPath(name).is_reserved() or kept_files.is_device_name(name):
         raise ValueError("invalid file name")
     return _child(folder, name)
+
+
+def listed_file(session: DriveSession, group: str, name: str) -> SourceFile | DrivePart:
+    if session.state not in ("stopped", "incomplete"):
+        raise ValueError("finish recording before opening a file")
+    part = None
+    if group == "parts":
+        part = next((p for p in session.parts if p.filename == name), None)
+        if not part or part.state == "active":
+            raise FileNotFoundError("unknown session file")
+        if part.kind == FileKind.CC_JSON or session.origin != "import":
+            return part
+    elif group != "originals":
+        raise FileNotFoundError("unknown session file")
+    file = next((source for source in session.files if source.name == name), None)
+    if not file:
+        raise FileNotFoundError("unknown session file")
+    if part and (part.kind != file.kind or part.bytes != file.bytes
+                 or not part.sha256 or part.sha256.lower() != file.sha256.lower()):
+        raise session_files.SessionFileChanged(name)
+    return file
+
+
+def verified_part(part: DrivePart, data: bytes) -> bytes:
+    if (len(data) != part.bytes or not part.sha256
+            or sha256(data).hexdigest() != part.sha256.lower()):
+        raise session_files.SessionFileChanged(part.filename)
+    return data
+
+
+def read_original(folder: Path, file: SourceFile) -> bytes:
+    originals = _child(folder, "originals")
+    path = _attachment(originals, file.name)
+    try:
+        if path.lstat().st_nlink != 1:
+            raise session_files.SessionFileChanged(file.name)
+    except FileNotFoundError:
+        raise session_files.SessionFileMissing(file.name) from None
+    return session_files.open_original(originals, file)
 
 
 def _line(row: dict) -> str:
@@ -333,15 +375,17 @@ class SessionStore:
                 lines[0] = "\n" + lines[0]
             return files.append_lines(path, lines)
 
-    def read_snapshot(self, id: str, stream: str) -> Snapshot:
+    def snapshot_data(self, id: str, stream: str) -> bytes:
         with self._io:
-            snapshots = streams.snapshots()
-            path = self._stream(id, stream, snapshots)
+            path = self._stream(id, stream, streams.snapshots())
             try:
-                data = path.read_bytes()
+                return path.read_bytes()
             except FileNotFoundError:
-                return Snapshot([], 0, b"")
-        table = snapshots[stream]
+                return b""
+
+    def read_snapshot(self, id: str, stream: str) -> Snapshot:
+        data = self.snapshot_data(id, stream)
+        table = streams.snapshots()[stream]
         rows = []
         damaged = 0
         for line in BytesIO(data):
@@ -443,12 +487,26 @@ class SessionStore:
             return _attachment(_child(self.session_dir(session.id), "originals"), name)
         raise FileNotFoundError("unknown session file")
 
-    def read_file(self, id: str, group: str, name: str) -> bytes:
+    def read_file(self, id: str, group: str, name: str, *, exact=False) -> bytes:
         with self._io:
-            session = self.load(id)
-            if session.state not in ("stopped", "incomplete"):
-                raise ValueError("finish recording before opening a file")
-            return self._saved_file(session, group, name).read_bytes()
+            return self._read_listed(self.load(id), group, name, exact)
+
+    def _read_listed(self, session: DriveSession, group: str, name: str, exact: bool) -> bytes:
+        item = listed_file(session, group, name)
+        folder = self.session_dir(session.id)
+        if isinstance(item, SourceFile):
+            return read_original(folder, item)
+        with _attachment(folder, name).open("rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Incomplete drive part.")
+            # Recovery can read a shortened part without claiming an exact copy.
+            if not exact:
+                return stream.read()
+            if info.st_size != item.bytes:
+                raise session_files.SessionFileChanged(name)
+            data = stream.read(item.bytes + 1)
+        return verified_part(item, data)
 
     def part_rows(self, id: str, part: DrivePart) -> list[dict]:
         incomplete = "Incomplete drive part."
@@ -456,8 +514,10 @@ class SessionStore:
                 or part.filename != f"part-{part.index:05d}.jsonl"):
             raise ValueError(incomplete)
         data = self.read_file(id, "parts", part.filename)
-        if len(data) != part.bytes or sha256(data).hexdigest() != part.sha256:
-            raise ValueError(incomplete)
+        try:
+            verified_part(part, data)
+        except session_files.SessionFileChanged as error:
+            raise ValueError(incomplete) from error
         rows = []
         for line in BytesIO(data):
             row = _decode_line(line)

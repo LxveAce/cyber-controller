@@ -20,14 +20,23 @@ from src.core.field import survey_area, survey_rows
 from src.core.field.codec import Page, Record, integer
 from src.core.field.drive import DriveSession
 from src.core.field.lines import Line
-from src.core.field.source import FileKind
+from src.core.field.source import FileKind, SourceFile
 from src.core.field.streams import OBSERVATIONS, Row, Stream, Table
 from src.core.field.survey_area import Area, Bounds, Point
 from src.core.field.surveydb import Survey, SurveyUnavailable, open_survey
 from src.core.geo import layers as folder_map
 
+from . import folder_out, session_files
 from .legacy_folder import FolderUnreadable, part_of, read_folder
-from .store import SessionStore, _child, _decode_line, _session_id
+from .store import (
+    SessionStore,
+    _child,
+    _decode_line,
+    _session_id,
+    listed_file,
+    read_original,
+    verified_part,
+)
 
 log = logging.getLogger(__name__)
 
@@ -35,10 +44,6 @@ _PAGE = 4096
 _NOT_ITS_LINES = "The drive's main file no longer holds all of this part's rows."
 
 Lines = Iterator[tuple[int, Row | None]]
-
-
-class FilesNotHere(RuntimeError):
-    """The drive has left the folder that holds its files."""
 
 
 class Home(enum.Enum):
@@ -62,25 +67,38 @@ class Read[R: Record](Iterator[KeptRow[R]]):
     def __init__(self, source: Stream | Table, lines: Lines, after: int, last: int | None,
                  end: Callable[[int], int] | None = None):
         self.damaged = 0
-        self.next_cursor = after
+        self.refused = 0
+        self._cursor = after
         self._source = source
-        self._lines = lines
+        self._lines: Lines | None = lines
         self._last = last
-        self._end = end or (lambda at: at)
+        self._end = end
+
+    @property
+    def next_cursor(self) -> int:
+        # Only a caller continuing the walk needs another query for trailing held positions.
+        if self._lines is None and self._end is not None:
+            at = self._end(self._cursor)
+            self._cursor = at if self._last is None else min(at, self._last)
+            self._end = None
+        return self._cursor
 
     def __next__(self) -> KeptRow[R]:
-        while self.next_cursor != self._last:
+        while self._lines is not None and self._cursor != self._last:
             line = next(self._lines, None)
-            number, row = line or (self._end(self.next_cursor), None)
+            if line is None:
+                self._lines = None
+                break
+            number, row = line
             if self._last is not None and number > self._last:
                 # Held rows leave a gap, and what lies behind it is for the next window.
-                self.next_cursor = self._last
+                self._cursor = self._last
                 break
-            self.next_cursor = number
-            if line is None:
-                break
-            if row is not None and (record := self._record(row)) is not None:
-                return KeptRow(number, row, record)
+            self._cursor = number
+            if row is not None:
+                if (record := self._record(row)) is not None:
+                    return KeptRow(number, row, record)
+                self.refused += 1
             self.damaged += 1
         raise StopIteration
 
@@ -89,7 +107,7 @@ class Read[R: Record](Iterator[KeptRow[R]]):
             record = self._source.record.from_json(row)
             if isinstance(self._source, Table) and self._source.key(row) is None:
                 return None
-        except ValueError:
+        except (ValueError, OverflowError, RecursionError):
             return None
         return record
 
@@ -103,6 +121,11 @@ class Records[R: Record](Iterator[R]):
     @property
     def damaged(self) -> int:
         return self._read.damaged
+
+    @property
+    def refused(self) -> int:
+        """Rows rejected by the reader, excluding lines the recorder already counted."""
+        return self._read.refused
 
     def __next__(self) -> R:
         return next(self._read).record
@@ -234,9 +257,25 @@ class Front:
         return Records(self.kept(id, source, part=part))
 
     def read_file(self, id: str, group: str, name: str) -> bytes:
-        if self.home(id) is Home.DATABASE:
-            raise FilesNotHere("This drive has moved, and its files cannot be opened yet.")
-        return self.folders.read_file(id, group, name)
+        if self.home(id) is Home.FOLDER:
+            return self.folders.read_file(id, group, name, exact=True)
+        revision = self.database.revision(id)
+        item = listed_file(self.database.session(id), group, name)
+        folder = self.folders.folder(id)
+        if isinstance(item, SourceFile):
+            data = read_original(folder, item)
+        else:
+            if item.filename != f"part-{item.index:05d}.jsonl":
+                raise ValueError("Incomplete drive part.")
+            rebuilt = bytearray()
+            for line in folder_out.rebuild(self.database, id, name):
+                if len(rebuilt) + len(line) > item.bytes:
+                    raise session_files.SessionFileChanged(name)
+                rebuilt.extend(line)
+            data = verified_part(item, bytes(rebuilt))
+        if self.database.revision(id) != revision:
+            raise ValueError("The drive changed. Choose the file again.")
+        return data
 
     def _database_lines(self, id: str, source: Stream | Table, after: int, limit: int | None,
                         part: int | None) -> Lines:
@@ -269,7 +308,7 @@ class Front:
                       limit: int | None) -> Lines:
         if isinstance(source, Table):
             # A save replaces the whole file, so pages of it could come from two saves.
-            data = self.folders.read_snapshot(id, source.name).data
+            data = self.folders.snapshot_data(id, source.name)
             for number, line in enumerate(BytesIO(data), 1):
                 if number > after:
                     yield number, _decode_line(line)

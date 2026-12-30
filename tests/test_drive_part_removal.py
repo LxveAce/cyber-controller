@@ -163,14 +163,14 @@ def test_old_manifest_keeps_numbering_after_removal(field):
 def test_offer_rejects_a_changed_part_after_stop(field, queue, change):
     store = field.service("drive_store")
     first = record(field, FIRST)
-    batch = service._DriveUploads(queue, store, first)
+    batch = service._DriveUploads(queue, service.Front(store, None, ""), first)
     saved = record(field, SECOND, first.id)
     path = store.session_dir(first.id) / saved.parts[-1].filename
     data = path.read_bytes()
     changed = data.replace(SECOND.encode(), THIRD.encode(), 1) if change == "byte" else data + data
     assert changed != data
     path.write_bytes(changed)
-    result = batch.offer(store, saved, 0)
+    result = batch.offer(saved, 0)
     assert queue.offered == []
     assert result.warnings[-1].text == "Drive saved. Upload preparation failed."
 
@@ -192,7 +192,7 @@ def test_removed_part_leaves_every_export_and_later_files(field):
     result = record(field, THIRD, id)
     assert result.counts["rows"] == 2
     assert [part.rows for part in result.parts] == [1, 1]
-    files = dict(service._finished_files(store, result, 1))
+    files = dict(service._finished_files(service.Front(store, None, ""), result, 1))
     wigle = [data.lower() for name, data in files.items() if name.endswith(".wigle.csv")]
     assert len(wigle) == 1
     assert THIRD.encode() in wigle[0] and SECOND.encode() not in wigle[0]

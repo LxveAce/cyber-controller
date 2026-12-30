@@ -10,8 +10,10 @@ from hashlib import sha256
 
 from flask import abort, g, request
 
+from src.core import local_paths
 from src.core import wardrive_upload as wars
 from src.core.aircraft.files import STEM
+from src.core.drive.front import Front
 from src.core.field import codec
 from src.core.kept_files import is_device_name
 from src.core.uploads import ledger, wardrift
@@ -36,12 +38,14 @@ AIR_FIELDS = {
 class Summary:
     upload: UploadFile
     recording: str
+    front: Front
+    revision: object
     digest: str = ""
     size: int | None = None
 
     @property
     def id(self):
-        return sha256(self.upload.key.encode()).hexdigest()
+        return sha256(f"{self.upload.key}/{self.revision}".encode()).hexdigest()
 
     def read(self, destination):
         path = self.upload.path
@@ -49,8 +53,13 @@ class Summary:
         if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > wars.MAX_UPLOAD_BYTES
                 or self.size is not None and info.st_size != self.size):
             raise ValueError
-        with path.open("rb") as stream:
-            data = stream.read(info.st_size + 1)
+        if self.digest:
+            data = self.front.read_file(self.recording, "originals", path.name)
+        else:
+            with path.open("rb") as stream:
+                data = stream.read(info.st_size + 1)
+        if self.front.revision(self.recording) != self.revision:
+            raise ValueError("Recording changed.")
         digest = sha256(data).hexdigest()
         if len(data) != info.st_size or self.digest and self.digest != digest:
             raise ValueError
@@ -67,33 +76,42 @@ class Summary:
         return digest, doc
 
 
-def _summaries(store):
-    if store.root.is_symlink() or store.root.is_junction():
+def _summaries(front):
+    root = front.folders.root
+    if root.is_symlink() or root.is_junction():
         raise ValueError
-    for session in store.list():
+    for session in front.sessions():
         if session.state != "stopped":
             continue
+        revision = front.revision(session.id)
+        folder = front.folders.folder(session.id)
+        originals = folder / "originals"
+        if originals.is_symlink() or originals.is_junction():
+            raise ValueError("Linked originals folder.")
         for item in session.files:
-            if item.kind not in KINDS or is_device_name(item.name) or not item.name.lower().endswith(".json.gz"):
+            if (item.kind not in KINDS or is_device_name(item.name)
+                    or not local_paths.is_local_filename(item.name)
+                    or not item.name.lower().endswith(".json.gz")):
                 continue
-            path = store._saved_file(session, "originals", item.name)
+            path = originals / item.name
             if kind_of(path) == item.kind:
-                yield _summary(session.id, path, item.kind.value, item.sha256, item.bytes)
+                yield _summary(front, session.id, revision, path, item.kind.value,
+                               item.sha256.lower(), item.bytes)
         if session.origin == "import":
             continue
-        exports = store.session_dir(session.id) / "exports"
+        exports = folder / "exports"
         if exports.is_symlink() or exports.is_junction() or not exports.is_dir():
             continue
         for path in sorted(exports.iterdir()):
             if (re.fullmatch(STEM + r"\.aircraft\.json\.gz", path.name)
                     or re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]+\.mesh\.json\.gz", path.name)):
-                yield _summary(session.id, path, kind_of(path))
+                yield _summary(front, session.id, revision, path, kind_of(path))
 
 
-def _summary(recording, path, kind, digest="", size=None):
+def _summary(front, recording, revision, path, kind, digest="", size=None):
     # Preserve the drive ledger identity without sending the local filename.
     file = UploadFile(f"{recording}/{path.name}", path, KINDS[kind].lower() + ".json.gz", kind)
-    return Summary(file, recording, digest, size)
+    return Summary(file, recording, front, revision, digest, size)
 
 
 def _aircraft(doc, destination, now):
@@ -232,14 +250,14 @@ def bind(services):
     def run(call, *, submit=False):
         if request.get_json()["revision"] != call.document.revision:
             abort(409, "Sharing changed. Reopen the page.")
-        store = services.field.service("drive_store")
+        front = services.field.service("survey")
         queue = services.field.service("uploads")
-        if store is None or queue is None:
+        if front is None or queue is None:
             abort(503, "Recording storage or upload history is unavailable.")
         data = call.request
         try:
-            with store._io:
-                summaries = {item.id: item for item in _summaries(store)}
+            with front.folders.writer_locked():
+                summaries = {item.id: item for item in _summaries(front)}
                 if call.command["id"] == LIST:
                     return dict(kind="radioFiles", summaries={
                         key: dict(recording=item.recording, family=KINDS[item.upload.kind])
@@ -257,7 +275,8 @@ def bind(services):
                                 family=KINDS[file.kind], recording=item.recording)
                     # STOP ALL invalidates the review even before confirmation reaches this handler.
                     asked_at = queue.admit()
-                    proof = sha256(json.dumps([file.key, plan, asked_at], sort_keys=True).encode()).hexdigest()
+                    proof = sha256(json.dumps([file.key, item.revision, plan, asked_at],
+                                              sort_keys=True).encode()).hexdigest()
                     if call.command["id"] == REVIEW:
                         return dict(plan, kind="radioReview", proof=proof)
                     if proof != data["proof"] or plan["reason"]:

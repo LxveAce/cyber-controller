@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core import log_files
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.sdr import recordings
 from src.core.toolkit import survey_files
@@ -65,6 +66,7 @@ def library(root):
     ):
         app.config.update(WORKSPACE_ENABLED=True, TESTING=True)
         app.extensions["cc_field"]._services["drive_store"] = store
+        app.extensions["cc_field"]._services["survey"] = Front(store, None, "")
         client, headers = sign_in(app)
         yield client, headers, store, saved.id
     for boundary in (network, dns, port, process):

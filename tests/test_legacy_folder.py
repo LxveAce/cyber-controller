@@ -231,7 +231,7 @@ def test_parts_match_finished_files_and_wigle_slices(tmp_path, make):
     if make is drives.part_removed:
         assert indexes == [1, 1, None, None, 3, 3]
     rows = [Observation.from_json(json.loads(line.text)) for line in lines]
-    exports = dict(_finished_files(SessionStore(tmp_path), session, 0))
+    exports = dict(_finished_files(Front(SessionStore(tmp_path), None, ""), session, 0))
     if make is drives.imported_wigle:
         assert not exports
         assert indexes == [None, 0, None, 1]
@@ -326,7 +326,7 @@ def test_board_totals_match_saved_boards(tmp_path, make):
     path = make(tmp_path)
     store = SessionStore(tmp_path)
     folder = read_folder(path)
-    assert folder.boards == tuple(saved_boards(store, folder.manifest))
+    assert folder.boards == tuple(saved_boards(Front(store, None, ""), folder.manifest))
     if make is drives.board_totals:
         assert folder.boards[0]["wifi"] == 3
     else:
@@ -346,7 +346,8 @@ def test_boards_require_matching_session_ports_and_valid_counts(tmp_path, bad):
         record["boards"][0]["wifi"] = True
     file.write_text(json.dumps(record))
     folder = read_folder(path)
-    assert folder.boards == tuple(saved_boards(SessionStore(tmp_path), folder.manifest)) == ()
+    front = Front(SessionStore(tmp_path), None, "")
+    assert folder.boards == tuple(saved_boards(front, folder.manifest)) == ()
     assert recovered_rows(folder, "aircraft") == ()
 
 

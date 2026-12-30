@@ -635,8 +635,7 @@ def test_a_saved_file_opens_only_from_a_folder(tmp_path, store, both, make):
             lambda: store.read_file(id, group, name))
     assert both.read_file(id, "originals", "upload.csv") == b"one\n"
     if isinstance(move(both, id), DriveSession):
-        with pytest.raises(fronts.FilesNotHere, match=r"^[A-Z][^.]+\.$"):
-            both.read_file(id, "originals", "upload.csv")
+        assert both.read_file(id, "originals", "upload.csv") == b"one\n"
 
 
 @pytest.mark.parametrize("make", [drives.damaged_middle, drives.torn_partial])

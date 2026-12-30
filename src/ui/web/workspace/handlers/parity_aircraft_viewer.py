@@ -18,6 +18,7 @@ from src.core.aircraft.tracker import AircraftTracker, range_bearing
 from src.core.field import codec
 from src.core.field.aircraft import Aircraft, AircraftPoint
 from src.core.field.geo import Fix
+from src.core.field.streams import AIRCRAFT
 
 FRAME_LIMIT = 2000
 TRACK_LIMIT = 20000
@@ -158,32 +159,30 @@ def _track(data):
     return evidence
 
 
-def _drive(store, record, end):
-    page = store.read(record, "aircraft", 0, TRACK_LIMIT + 1)
-    if len(page.rows) > TRACK_LIMIT:
-        abort(413, "This drive exceeds the aircraft record limit.")
-    evidence = Evidence(state="Saved drive summary", end=end, rejected=page.dropped)
-    for row in page.rows:
-        try:
-            plane = Aircraft.from_json(row)
-            if plane.first_seen > plane.last_seen:
-                raise ValueError
-        except (ValueError, OverflowError):
+def _drive(front, record, end):
+    read = front.kept(record, AIRCRAFT, limit=TRACK_LIMIT + 1)
+    evidence = Evidence(state="Saved drive summary", end=end)
+    for one in read:
+        plane = one.record
+        if plane.first_seen > plane.last_seen:
             evidence.rejected += 1
             continue
         evidence.planes.append(plane)
         evidence.end = max(plane.last_seen, evidence.end)
+    if read.next_cursor > TRACK_LIMIT:
+        abort(413, "This drive exceeds the aircraft record limit.")
+    evidence.rejected += read.damaged
     evidence.planes.sort(key=lambda p: -p.last_seen)
     evidence.dropped = max(0, len(evidence.planes) - CONTACT_LIMIT)
     return evidence
 
 
-def _sources(store, library):
+def _sources(front, library):
     sources = {}
-    if store:
-        for run in store.list():
+    if front:
+        for run in front.sessions():
             if run.state in ("stopped", "incomplete") and run.counts.get("aircraft"):
-                key = sha256(f"drive:{run.id}:{run.started_at}".encode()).hexdigest()
+                key = sha256(f"drive:{run.id}:{front.revision(run.id)}".encode()).hexdigest()
                 sources[key] = ("Drive", run.id, run.stopped_at or run.started_at)
     if library:
         for item in library.list():
@@ -195,12 +194,12 @@ def _sources(store, library):
     return sources
 
 
-def _saved(store, library, source):
+def _saved(front, library, source):
     if not source:
         abort(409, "Recording changed or unavailable. Refresh the current session.")
     kind, record, stamp = source
     if kind == "Drive":
-        return _drive(store, record, stamp)
+        return _drive(front, record, stamp)
     with library._lock:
         with library._final(record, kind).open("rb") as stream:
             data = stream.read(4 * 1024 * 1024 + 1)
@@ -278,7 +277,7 @@ def _view(evidence, now, fix, selected, nearest, live):
 def bind(services):
     def inspect(call):
         field = services.field
-        store = field.service("drive_store")
+        front = field.service("survey")
         # Building the aircraft services can recover unfinished files. current() starts GPS.
         active = field._services.copy()
         library = active.get("capture_library") or CaptureLibrary(install.aircraft_dir() / "captures")
@@ -288,9 +287,9 @@ def bind(services):
         key = call.request["source"]
         live = key == "current"
         try:
-            sources = _sources(store, library)
+            sources = _sources(front, library)
             evidence = (_session(active.get("aircraft")) if live else
-                        _saved(store, library, sources.get(key)))
+                        _saved(front, library, sources.get(key)))
         except (ValueError, OSError, OverflowError, csv.Error, RecursionError):
             abort(409, "Could not read aircraft evidence. Refresh the current session.")
         result = _view(evidence, time() if live else evidence.end, fix,

@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 from src.core.cross_comm import EventBus
 from src.core.device_manager import DeviceManager
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.mesh_messages import MeshMessages
@@ -80,6 +81,7 @@ def desktop(folder):
         app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
         store = SessionStore(folder, app_version="1.2")
         app.extensions["cc_field"]._services["drive_store"] = store
+        app.extensions["cc_field"]._services["survey"] = Front(store, None, "")
         recordings = [recording(store, stale) for stale in (True, False)]
         store.create("live", "Not stopped")
         for number in range(1, 4):

@@ -62,6 +62,7 @@ def opened(root):
             alert_watch=SimpleNamespace(start=lambda *_: None, stop=lambda: None),
             drive=service.build(field),
         )
+        field._services["survey"] = service.Front(field.service("drive_store"), None, "")
         client, headers = sign_in(app)
         yield client, headers, field, ingestor
 

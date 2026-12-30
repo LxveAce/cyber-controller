@@ -587,7 +587,7 @@ def test_board_line_before_refusal_survives_a_checkpoint(field, monkeypatch):
     with pytest.raises(service.StartKept, match="boards: busy"):
         field.drive.start({"sources": ["boards"], "boards": {"ports": ["board"]}})
     saved, = store.list()
-    assert service.saved_boards(store, saved)[0]["wifi"] == 1
+    assert service.saved_boards(service.Front(store, None, ""), saved)[0]["wifi"] == 1
     assert len(store.read(saved.id, "observations", 0, 2).rows) == 1
 
 

@@ -1,5 +1,6 @@
 """Coordinate the recorder and the sources acquired for one live drive."""
 
+import gzip
 import json
 import logging
 import os
@@ -12,8 +13,8 @@ from hashlib import sha256
 from threading import Event, RLock
 
 from src.config.settings_schema import rejected_in
-from src.core import safety, stop_gate
-from src.core.aircraft.files import write_drive_files
+from src.core import kept_files, safety, stop_gate
+from src.core.aircraft import files as aircraft_files
 from src.core.alerts.notices import tell
 from src.core.field import drive_sources, streams
 from src.core.field.codec import (
@@ -28,8 +29,8 @@ from src.core.field.codec import (
     text,
 )
 from src.core.field.drive import DriveSession, DriveWarning
-from src.core.field.observation import Observation
 from src.core.field.source import FileKind, SourceRef
+from src.core.field.survey_rows import Batch
 from src.core.lora.files import write_mesh_files
 from src.core.uploads.ledger import DONE, DUPLICATE, UNCONFIRMED, WAITING
 from src.core.wardrive import (
@@ -40,7 +41,9 @@ from src.core.wardrive import (
     wigle_preamble,
 )
 
+from . import session_files
 from .board_feed import session_ports
+from .front import Front, Home
 from .recorder import DriveRecorder, IgnoreList, _journal, recover
 
 SOURCE_NAMES = drive_sources.names()
@@ -88,11 +91,11 @@ def _cut(asked, stopped):
     return lambda: asked.is_set() or (stopped is not None and stopped())
 
 
-def saved_boards(store, session):
+def saved_boards(front: Front, session):
     ports = session_ports(session)
-    if not ports:
+    if not ports or front.home(session.id) is Home.DATABASE:
         return []
-    path = _journal(store, session.id)
+    path = _journal(front.folders, session.id)
     if not path.exists():
         return []
     try:
@@ -102,14 +105,15 @@ def saved_boards(store, session):
                 and tuple(row["port"] for row in rows) == ports):
             return list(rows)
     except (KeyError, TypeError, ValueError, RecursionError):
-        pass
+        logging.getLogger(__name__).warning("Could not read saved board totals.", exc_info=True)
     return []
 
 
 class _BoardRecorder(DriveRecorder):
     """Count accepted sightings before representative rows lose their source."""
 
-    def __init__(self, store, session, position, prefs, health, *, held: bool = False, notices=None):
+    def __init__(self, store, session, position, prefs, health, *, held: bool = False,
+                 notices=None, front=None):
         self._board_lock = RLock()
         self._boards = {port: dict(port=port, wifi=0, ble=0, bt=0, firsts=0, first_at=None)
                         for port in session_ports(session)}
@@ -117,28 +121,17 @@ class _BoardRecorder(DriveRecorder):
         self._started_at = time.time()
         self._seen = set()
         self._counted = 0
-        damaged = 0 if held else self._restore_boards(store, session)
+        damaged = 0 if held else self._restore_boards(front or Front(store, None, ""), session)
         super().__init__(store, session, position, prefs, health, damaged=damaged, held=held, notices=notices)
 
-    def _restore_boards(self, store, session):
-        for row in saved_boards(store, session):
+    def _restore_boards(self, front, session):
+        for row in saved_boards(front, session):
             self._boards[row["port"]].update(row)
-        cursor = 0
-        damaged = 0
-        while True:
-            page = store.read(session.id, streams.OBSERVATIONS.name, cursor, 4096)
-            for row in page.rows:
-                try:
-                    obs = Observation.from_json(row)
-                except ValueError:
-                    damaged += 1
-                    continue
-                if obs.source.family in drive_sources.BOARDS.families:
-                    self._seen.add((obs.kind, obs.key))
-            if len(page.rows) < 4096:
-                break
-            cursor = page.next_cursor
-        return damaged
+        records = front.records(session.id, streams.OBSERVATIONS)
+        for obs in records:
+            if obs.source.family in drive_sources.BOARDS.families:
+                self._seen.add((obs.kind, obs.key))
+        return records.refused
 
     def on_observation(self, obs):
         if obs.source.family in drive_sources.BOARDS.families:
@@ -229,26 +222,47 @@ def _snapshot_stem(session_id, rows):
     return f"{session_id[:15]}-{int.from_bytes(digest.digest()[:7])}"
 
 
-def _finished_files(store, session, first_index: int):
+def _finished_files(front: Front, session, first_index: int, *, on_damage=None):
     for part in session.parts:
         if (part.index < first_index or part.kind != FileKind.CC_JSON
                 or part.state != "complete" or not part.rows):
             continue
         lines = [wigle_preamble(session.app_version), WIGLE_HEADER]
-        for row in store.part_rows(session.id, part):
-            obs = Observation.from_json(row)
+        records = front.records(session.id, streams.OBSERVATIONS, part=part.index)
+        for obs in records:
             if obs.address and obs.lat is not None and obs.rssi is not None:
                 lines.append(csv_line(to_wigle_row_full(obs), WIGLE_NUMERIC))
+        if records.damaged and on_damage:
+            on_damage()
         if len(lines) > 2:
             yield f"{session.id}-{part.index}.wigle.csv", ("\n".join(lines) + "\n").encode()
 
-    if session.counts.get(streams.AIRCRAFT.name):
-        planes = store.read(session.id, streams.AIRCRAFT.name, 0, 20_000).rows
-        yield from write_drive_files(planes, _snapshot_stem(session.id, planes)).items()
-    if session.counts.get("mesh"):
-        nodes = store.read(session.id, streams.MESH_NODES.name, 0, 20_000).rows
-        networks = sorted({node["network"] for node in nodes})
-        yield from write_mesh_files(nodes, networks, _snapshot_stem(session.id, nodes)).items()
+    for count, table in ((streams.AIRCRAFT.name, streams.AIRCRAFT), ("mesh", streams.MESH_NODES)):
+        if not session.counts.get(count):
+            continue
+        read = front.kept(session.id, table, limit=20_000)
+        kept = list(read)
+        if read.damaged and on_damage:
+            on_damage()
+        if not kept:
+            continue
+        stem = _snapshot_stem(session.id, [one.row for one in kept])
+        records = [one.record for one in kept]
+        # The same snapshot can be offered again after a resume. Its name and bytes must agree.
+        now = max(one.last_seen for one in records)
+        if now >= 2**32:
+            raise ValueError("Snapshot time is outside the gzip timestamp range.")
+        if table is streams.AIRCRAFT:
+            yield from aircraft_files._encode(records, stem, now).items()
+        else:
+            networks = sorted({node.network for node in records})
+            files = write_mesh_files(records, networks, stem)
+            name = f"{stem}.mesh.json.gz"
+            doc = json.loads(gzip.decompress(files[name]))
+            doc["now"] = now
+            raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+            files[name] = gzip.compress(raw, mtime=int(now))
+            yield from files.items()
 
 
 def _upload_warning(session, message):
@@ -257,18 +271,20 @@ def _upload_warning(session, message):
 
 
 class _DriveUploads:
-    def __init__(self, queue, store, session):
+    def __init__(self, queue, front: Front, session):
         self.queue = queue
+        self.front = front
         self.session_id = session.id
         self.first_index = session.next_index()
-        self.folder = store.session_dir(session.id) / "exports"
+        self.folder = front.folders.folder(session.id) / "exports"
         self.files = {}
         self.result = {}
         if queue is not None and session.state != "waiting" and self.folder.is_dir():
             if self.folder.is_symlink() or self.folder.is_junction():
                 raise ValueError("Unexpected link in drive exports.")
             for path in self.folder.iterdir():
-                if not path.is_symlink() and path.is_file():
+                if (not kept_files.is_device_name(path.name) and not path.is_symlink()
+                        and path.is_file() and path.lstat().st_nlink == 1):
                     self._remember(path)
 
     def _remember(self, path):
@@ -281,21 +297,54 @@ class _DriveUploads:
         queue, asked_at = admission
         return asked_at if queue is self.queue else -1
 
-    def offer(self, store, session, asked_at):
+    def offer(self, session, asked_at):
         if self.queue is None or session.origin == "import":
             return session
 
+        front = self.front
+
+        def warn():
+            nonlocal session
+            message = "Some saved rows could not be read."
+            if any(w.code == "storage" and w.text == message for w in session.warnings):
+                return
+            warning = DriveWarning("storage", message, time.time(), False, True)
+            warnings = (*session.warnings, warning)
+            # An offer can outlive the stop request. Never replace a newer manifest.
+            with front.folders.writer_locked():
+                if front.session(session.id) != session:
+                    raise ValueError("The saved drive changed during upload preparation.")
+                if front.home(session.id) is Home.DATABASE:
+                    session = front.database.flush(Batch(session.id, None, warnings=warnings)).session
+                else:
+                    updated = replace(session, warnings=warnings)
+                    front.folders.save(updated)
+                    session = updated
+
         def exports():
-            for name, data in _finished_files(store, session, self.first_index):
+            for name, data in _finished_files(front, session, self.first_index, on_damage=warn):
                 if name in self.files:
                     continue
-                store.write_export(session.id, name, data)
-                yield self._remember(self.folder / name)
+                if front.home(session.id) is Home.DATABASE:
+                    with front.folders.writer_locked():
+                        folder = front.folders.folder(session.id) / "exports"
+                        if folder.is_symlink() or folder.is_junction():
+                            raise ValueError("Unexpected link in drive exports.")
+                        folder.mkdir(parents=True, exist_ok=True)
+                        path = folder / name
+                        if path.exists() and path.lstat().st_nlink != 1:
+                            raise ValueError("Unexpected link in drive exports.")
+                        path = session_files.derived(folder, name, lambda: data,
+                                                     sha256=sha256(data).hexdigest())
+                else:
+                    front.folders.write_export(session.id, name, data)
+                    path = self.folder / name
+                yield self._remember(path)
 
         try:
             # Manual mode leaves the iterator untouched and makes no extra copies.
             self.result = self.queue.offer(exports(), imported=False, asked_at=asked_at)
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, OverflowError):
             self.result = {"error": "Upload preparation failed."}
             return _upload_warning(session, "Drive saved. Upload preparation failed.")
         return session
@@ -591,6 +640,7 @@ class DriveService:
             if spec.available:
                 spec.available(service(spec.service), check["preferences"].get(spec.name, {}))
         fresh = session is None
+        front = service("survey") or Front(store, None, "")
         if fresh:
             store.recover_interrupted(lambda db, key: recover(db, key, restore_parts=True))
             refs = tuple(self._sources(names, check["preferences"]))
@@ -600,12 +650,13 @@ class DriveService:
             ownership.enter_context(store.claim(session.id))
             if not fresh:
                 session = recover(store, session.id, restore_parts=True)
-                uploads = _DriveUploads(service("uploads"), store, session)
+                uploads = _DriveUploads(service("uploads"), front, session)
             recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
+            options = {"front": front} if recorder_type is _BoardRecorder else {}
             notices = getattr(self._ctx, "notices", None)
             try:
                 recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
-                                         self._ctx.health, held=fresh, notices=notices)
+                                         self._ctx.health, held=fresh, notices=notices, **options)
             except OSError:
                 tell(notices, "event", "start_failed")
                 raise
@@ -644,7 +695,7 @@ class DriveService:
                 raise StartStopped(CUT_SHORT)
             if fresh:
                 recorder.publish()
-                uploads = _DriveUploads(service("uploads"), store, session)
+                uploads = _DriveUploads(service("uploads"), front, session)
             # A press can come while the recording is saved. After this it finds the Drive running.
             with stop_gate.beginning(cut) as late:
                 if late:
@@ -695,7 +746,7 @@ class DriveService:
                 except OSError as error:
                     raise RuntimeError("Drive stopped. Some local files may remain.") from error
             elif keep and session.state == "stopped":
-                session = self._uploads.offer(drive.recorder.store, session, asked_at)
+                session = self._uploads.offer(session, asked_at)
             return session
 
     def state(self) -> dict:
@@ -722,7 +773,8 @@ class DriveService:
             return Page([], 0, 0).to_json()
         page = drive.recorder.recent(cursor, limit).to_json()
         for row in page["rows"]:
-            row["key"] = Observation.from_json(row).key
+            key = streams.OBSERVATIONS.key(row)
+            row["key"] = key.removeprefix(f"{row['kind']}:") if key else None
         return page
 
     def running(self) -> bool:

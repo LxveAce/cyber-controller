@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 from flask import abort, current_app, request
 
-from src.core.field.mesh import MeshPacket, MeshPeer
+from src.core.field.streams import MESH_NODES, MESH_PACKETS
 from src.core.toolkit.mesh_history import MeshHistory, MeshSession
 from src.core.toolkit.tunnel_file import TunnelSummary
 from src.ui.web import mesh_status_api
@@ -48,22 +48,19 @@ def _recordings(services, call):
             if row["state"] in {"stopped", "incomplete"}}
 
 
-def _records(store, key, stream, record):
-    page = store.read(key, stream, 0, _LIMIT + 1)
-    rows = []
-    invalid = page.dropped
-    for data in page.rows[:_LIMIT]:
-        try:
-            rows.append(record.from_json(data))
-        except (ValueError, OverflowError, RecursionError):
-            invalid += 1
-    return rows, {"unreadable": invalid, "truncated": len(page.rows) > _LIMIT}
+def _records(front, key, source):
+    read = front.kept(key, source, limit=_LIMIT)
+    rows = [one.record for one in read]
+    more = (read.next_cursor == _LIMIT
+            and front.page(key, source, _LIMIT, 1).next_cursor > _LIMIT)
+    return rows, {"unreadable": read.damaged, "truncated": more}
 
 
-def _history(store, saved):
-    packets, packet_loss = _records(store, saved.id, "mesh_packets", MeshPacket)
-    nodes, node_loss = _records(store, saved.id, "mesh_nodes", MeshPeer)
-    if store.load(saved.id) != saved:
+def _history(front, saved):
+    before = front.revision(saved.id)
+    packets, packet_loss = _records(front, saved.id, MESH_PACKETS)
+    nodes, node_loss = _records(front, saved.id, MESH_NODES)
+    if front.session(saved.id) != saved or front.revision(saved.id) != before:
         abort(409, description="Recording changed. Choose it again.")
 
     # Drive counts span all inputs. They cannot supply a mesh drop count,
@@ -89,7 +86,7 @@ def bind(services):
     def choose(call):
         ports = [dict(ref=ref, port=port) for ref, port in _devices(services, call).items()]
         available = (call.access.capabilities.get("local")
-                     and services.field.service("drive_store") is not None)
+                     and services.field.service("survey") is not None)
         recordings = _recordings(services, call) if available else {}
         return dict(kind="mesh-choices", ports=ports, libraryAvailable=available,
                     recordings=[dict(ref=ref, id=row["id"], state=row["state"])
@@ -100,12 +97,14 @@ def bind(services):
         row = _recordings(services, call).get(ref)
         if not row:
             abort(409, description="Recording unavailable. Refresh the list and choose again.")
-        store = services.field.service("drive_store")
+        front = services.field.service("survey")
+        if front is None:
+            abort(503)
         try:
-            saved = store.load(row["id"])
+            saved = front.session(row["id"])
             if saved.state != row["state"]:
                 abort(409)
-            return dict(kind="mesh-history", ref=ref, **_history(store, saved))
+            return dict(kind="mesh-history", ref=ref, **_history(front, saved))
         except FileNotFoundError:
             abort(409, description="Recording unavailable. Refresh the list and choose again.")
 

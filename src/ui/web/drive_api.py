@@ -339,7 +339,7 @@ def register(app, ctx):
         with session_lifecycle_lock:
             data = saved.to_json()
             if keep and session_ports(saved):
-                data["boards"] = saved_boards(service("drive_store"), saved)
+                data["boards"] = saved_boards(service("survey"), saved)
             return data
 
     @app.route("/api/drive/live")
@@ -371,7 +371,7 @@ def register(app, ctx):
         session = store.load(id)
         data = _details(session, ctx.service("uploads"))
         if session_ports(session):
-            data["boards"] = saved_boards(store, session)
+            data["boards"] = saved_boards(service("survey"), session)
         return data
 
     @app.route("/api/drive/sessions/<id>/report")

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.source import FileKind
 from src.core.uploads import keys, wardrift
@@ -123,6 +124,7 @@ def desktop(root):
         book = Ledger(root / "ledger.json")
         queue = UploadQueue(book, {}, None, providers)
         app.extensions["cc_field"]._services.update(drive_store=store, uploads=queue)
+        app.extensions["cc_field"]._services["survey"] = Front(store, None, "")
         client, headers = sign_in(app)
         yield SimpleNamespace(client=client, headers=headers, queue=queue, store=store, saved=saved,
                               archive=archive, replies=replies, book=book, app=app)

@@ -4,7 +4,7 @@ from itertools import islice
 
 from src.core.drive import legacy_folder as old
 from src.core.drive.front import Front
-from src.core.drive.store import SessionStore, Snapshot
+from src.core.drive.store import SessionStore
 from src.core.field.codec import Page
 from src.core.field.drive import DriveSession
 from src.core.field.lines import Line
@@ -53,6 +53,9 @@ def _same(left, right):
 class _NoFolders:
     """The folder store's reading calls, with no drive to answer for."""
 
+    def folder(self, id):
+        raise FileNotFoundError("unknown session")
+
     def session_dir(self, id):
         raise FileNotFoundError("unknown session")
 
@@ -74,6 +77,9 @@ class _Projected(_NoFolders):
         if id != self._session.id:
             raise FileNotFoundError("unknown session")
         return self._folder.path
+
+    def folder(self, id):
+        return self.session_dir(id)
 
     def load(self, id):
         self.session_dir(id)
@@ -100,11 +106,11 @@ class _Projected(_NoFolders):
         self._open[name] = cursor, lines
         return Page(rows, cursor, dropped)
 
-    def read_snapshot(self, id, name):
+    def snapshot_data(self, id, name):
         self.session_dir(id)
-        return Snapshot([], 0, b"".join(
+        return b"".join(
             line.raw + b"\n" * line.ended if line.text is None else line.text.encode() + b"\n"
-            for line in logical(self._folder, name)))
+            for line in logical(self._folder, name))
 
     def lines_with(self, id, name, needles):
         self.session_dir(id)
@@ -113,9 +119,9 @@ class _Projected(_NoFolders):
             if any(needle.upper() in text for needle in needles):
                 yield line.ord - 1, None if line.text is None else json.loads(line.text)
 
-    def read_file(self, id, group, name):
+    def read_file(self, id, group, name, *, exact=False):
         self.session_dir(id)
-        return SessionStore._saved_file(self, self._session, group, name).read_bytes()
+        return SessionStore._read_listed(self, self._session, group, name, exact)
 
     def part_rows(self, id, part):
         self.session_dir(id)

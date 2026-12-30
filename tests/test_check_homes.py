@@ -6,7 +6,7 @@ import pytest
 
 from src.core.drive.checks import homes, untouched
 from src.core.drive.checks import pages as page_check
-from src.core.drive.front import FilesNotHere, Front, Home
+from src.core.drive.front import Front, Home
 from src.core.drive.store import SessionStore
 from src.core.field import streams
 from src.core.field.drive import DrivePart
@@ -138,7 +138,7 @@ def test_the_folder_home_opens_the_files_the_store_does(tmp_path, importer, make
     folder, copy = homes(paired(importer, path))
     for group, name in (("originals", "upload.csv"), ("parts", "part-00001.jsonl")):
         assert folder.read_file(path.name, group, name) == store.read_file(path.name, group, name)
-        with pytest.raises(FilesNotHere):
+        with pytest.raises(FileNotFoundError):
             copy.read_file(path.name, group, name)
     for group, name in (("originals", "unlisted.csv"), ("exports", "upload.csv")):
         with pytest.raises(FileNotFoundError, match="^unknown session file$"):

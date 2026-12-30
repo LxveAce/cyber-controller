@@ -13,6 +13,7 @@ from stat import S_ISREG
 from flask import abort, request
 
 from src.core import install, local_paths
+from src.core.drive import session_files
 from src.core.field.source import FileKind
 from src.core.redaction import Known, redact
 from src.core.sdr import recordings
@@ -90,11 +91,12 @@ def _survey(data, name, clean):
                 rejected=[asdict(r) for r in parsed.rejected[:DISPLAY_ROWS]])
 
 
-def _catalogue(store, ids, clean):
+def _catalogue(front, ids, clean):
     sessions, files, choices = [], [], {}
     for key in ids:
         try:
-            session = store.load(key)
+            revision = front.revision(key)
+            session = front.session(key)
         except (OSError, ValueError, RecursionError):
             sessions.append(dict(id=key, state="unreadable"))
             continue
@@ -102,6 +104,10 @@ def _catalogue(store, ids, clean):
                              state=session.state, counts=session.counts,
                              started_at=session.started_at, stopped_at=session.stopped_at,
                              warnings=[clean(w.text) for w in session.warnings]))
+        try:
+            look = session_files.look(front.folders.folder(key) / "originals", session.files)
+        except (OSError, ValueError):
+            look = None
         for group, items in (("originals", session.files), ("parts", session.parts)):
             for item in items:
                 name = item.name if group == "originals" else item.filename
@@ -109,6 +115,10 @@ def _catalogue(store, ids, clean):
                            bytes=item.bytes, sha256=item.sha256)
                 files.append(row)
                 if group == "originals":
+                    if look is None or name in look.changed:
+                        row["error"] = "The saved original changed. Check the source."
+                    elif name in look.missing:
+                        row["error"] = "The saved original is missing. Its rows are still available."
                     row.update(origin=item.origin, imported_at=item.imported_at,
                                schema=clean(item.schema), rows_ok=item.rows_ok,
                                rows_bad=item.rows_bad, notes=[clean(n) for n in item.notes])
@@ -120,13 +130,13 @@ def _catalogue(store, ids, clean):
                 if item.kind in (FileKind.WIGLE, FileKind.CC_JSON) or (
                     item.kind == FileKind.UNKNOWN and name.lower().endswith((".csv", ".json"))
                 ):
-                    ref = sha256(f"{key}/{group}/{name}/{item.sha256}".encode()).hexdigest()
+                    ref = sha256(f"{key}/{revision}/{group}/{name}/{item.sha256}".encode()).hexdigest()
                     row["ref"] = ref
-                    choices[ref] = (session, name, row)
+                    choices[ref] = (key, revision, name, row)
     return sessions, files, choices
 
 
-def _preview(store, fields, choices, clean):
+def _preview(front, fields, choices, clean):
     if fields["data"]:
         try:
             data = b64decode(fields["data"], validate=True)
@@ -141,20 +151,22 @@ def _preview(store, fields, choices, clean):
             return None
         if ref not in choices:
             abort(404, "That survey is no longer in this document. Reopen Library.")
-        session, name, row = choices[ref]
+        key, revision, name, row = choices[ref]
         detail = row.copy()
+        if "error" in detail:
+            return detail
         if row["bytes"] > survey_files.MAX_TEXT:
             return dict(detail, error="Survey exceeds the 16 MiB reader limit.")
         try:
             if not local_paths.is_local_filename(name):
                 raise ValueError("Invalid name")
-            path = store._saved_file(session, row["group"], name)
-            info = path.lstat()
-            if not S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError("Expected a regular file")
-            if info.st_size != row["bytes"]:
-                return dict(detail, error="Saved size differs from the original. Check the source.")
-            data = store.read_file(session.id, row["group"], name)
+            if front.revision(key) != revision:
+                abort(409, "The library changed. Reopen it to refresh the index.")
+            data = front.read_file(key, row["group"], name)
+        except session_files.SessionFileChanged:
+            return dict(detail, error="The saved file changed. Check the source.")
+        except FileNotFoundError:
+            return dict(detail, error="The saved file is missing. Check the source.")
         except (OSError, ValueError):
             return dict(detail, error="Could not read the saved survey.")
         if len(data) != row["bytes"] or sha256(data).hexdigest() != row["sha256"].lower():
@@ -171,8 +183,8 @@ def bind(services):
         # A saved selection belongs to the grid revision that supplied it.
         if request.get_json()["revision"] != call.document.revision:
             abort(409, "The library changed. Reopen it to refresh the index.")
-        store = services.field.service("drive_store")
-        if store is None:
+        front = services.field.service("survey")
+        if front is None:
             abort(503)
         withheld = Counter()
 
@@ -181,9 +193,9 @@ def bind(services):
             withheld.update(masked.removed)
             return masked.text
 
-        sessions, files, choices = _catalogue(store, call.document.objects, clean)
-        survey = _preview(store, call.request, choices, clean)
-        issues = []
+        sessions, files, choices = _catalogue(front, call.document.objects, clean)
+        survey = _preview(front, call.request, choices, clean)
+        issues = [f"{file['name']}. {file['error']}" for file in files if file.get("error")]
         try:
             logs = logs_api._picture()
         except OSError:
