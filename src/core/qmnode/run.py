@@ -11,6 +11,8 @@ from src.core import safety, stop_gate
 from src.core.device_manager import Origin, SendRefused
 from src.core.qmnode import planner, wire
 
+STOPPED_STARTING = "Stopped while the boards were being started."
+
 
 class ScannerRun:
     def __init__(self, links, registry, ctx):
@@ -51,7 +53,7 @@ class ScannerRun:
                 if late:
                     return {"ok": False, "reason": safety.STOPPED_FIRST.format("scanner run")}
                 self._stopped = stopped
-                self._request = dict(request)
+                mine = self._request = dict(request)
                 self._session_id = session_id
                 self._running = True
                 self._halt.clear()
@@ -61,6 +63,9 @@ class ScannerRun:
                 self._unsubscribe = self._links.on_record(self._on_record)
         self._reconcile()
         with self._lock:
+            # A stop can come before there is a worker for it to end.
+            if not (self._running and self._request is mine) or self._halt.is_set():
+                return {"ok": False, "reason": STOPPED_STARTING, **self.status()}
             self._worker = threading.Thread(target=self._watch, daemon=True)
             self._worker.start()
         return {"ok": True, **self.status()}
@@ -105,8 +110,8 @@ class ScannerRun:
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():
-                # STOP ALL waits for the lock of this round, and the next port may be a busy one.
-                if self._stopped is not None and self._stopped():
+                # A stop waits for the lock of this round, and the next port may be a busy one.
+                if self._halt.is_set() or self._stopped is not None and self._stopped():
                     return
                 health = next(node["health"] for node in ready if node["id"] == node_id)
                 if health["plan_version"] == plan.version and health["plan_state"] == "accepted":
@@ -142,6 +147,9 @@ class ScannerRun:
             "starting" if outcome in ("waiting", "unanswered") else outcome)
 
     def stop(self) -> dict:
+        # A round holds the lock while its boards are silent. It ends at the next board.
+        self._halt.set()
+        self._wake.set()
         with self._lock:
             if not self._running:
                 return {"ok": True, **self.status()}

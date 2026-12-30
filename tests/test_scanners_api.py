@@ -1,12 +1,13 @@
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from flask import Flask
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.qmnode import hub, registry, wire
+from src.core.stop_order import StopOrder
 from src.ui.web import scanners_api
 
 BOARD = "012345abcdef"
@@ -31,6 +32,7 @@ def panel():
     services = {"qm_links": links, "node_registry": registry, "scanners": run, "qm_hub": hub}
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
                           local_only=True, behind_proxy=False, starting=lambda: nullcontext(True),
+                          admit=StopOrder().admit,
                           loaded_service=Mock(return_value=None), service=Mock(side_effect=services.get))
     scanners_api.register(app, ctx)
     client = app.test_client()
@@ -57,7 +59,7 @@ def test_state_is_cold_until_boards_are_requested(panel):
     panel.run.start.assert_not_called()
     panel.run.start.return_value = panel.run.stop.return_value = {"ok": True}
     assert panel.client.post(API + "run", json={"action": "start", **options}).json["ok"]
-    panel.run.start.assert_called_once_with(None, options)
+    panel.run.start.assert_called_once_with(None, options, stopped=ANY)
     assert panel.client.post(API + "run", json={"action": "stop"}).json["ok"]
     panel.run.stop.assert_called_once_with()
 

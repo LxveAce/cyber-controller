@@ -11,7 +11,7 @@ from src.core.field.files import LiveRing
 from src.core.qmnode import controls, planner, wire
 from src.core.qmnode.link import OWNER
 from src.integrations.quartermaster import firmware
-from src.ui.web import gate_api
+from src.ui.web import field_wiring, gate_api
 
 
 def _invalid(message):
@@ -237,11 +237,13 @@ def register(app, ctx):
             return _unavailable()
         return preview(options)
 
+    field_wiring.admitted_on_arrival(app, "scanners_run", "stopped", ctx.admit)
+
     @app.route("/api/scanners/run", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_body
-    def scanners_run(data):
+    def scanners_run(data, *, stopped=field_wiring.not_admitted):
         action = data.get("action")
         if action not in ("start", "stop"):
             return _invalid("Choose start or stop.")
@@ -262,7 +264,7 @@ def register(app, ctx):
         with ctx.starting() as ready:
             if not ready:
                 return _unavailable()
-            return _result(run.start(None, options))
+            return _result(run.start(None, options, stopped=stopped))
 
     @app.route("/api/scanners/hub")
     @ctx.requires_auth
