@@ -9,23 +9,33 @@ import enum
 import logging
 from collections.abc import Hashable, Iterator
 from dataclasses import astuple, dataclass, replace
-from itertools import repeat
+from io import BytesIO
+from itertools import dropwhile, islice
 from types import SimpleNamespace
 
 from src.core import install
 from src.core.field import survey_area, survey_rows
 from src.core.field.codec import Page, Record, integer
 from src.core.field.drive import DriveSession
-from src.core.field.streams import Row, Stream, Table
+from src.core.field.observation import Observation
+from src.core.field.source import FileKind
+from src.core.field.streams import OBSERVATIONS, Row, Stream, Table
 from src.core.field.survey_area import Area, Bounds, Point
 from src.core.field.surveydb import Survey, SurveyUnavailable, open_survey
 from src.core.geo import layers as folder_map
 
-from .store import SessionStore, _child, _session_id
+from .store import SessionStore, _child, _decode_line, _session_id
 
 log = logging.getLogger(__name__)
 
 _PAGE = 4096
+_INCOMPLETE = "Incomplete drive part."
+
+Lines = Iterator[tuple[int, Row | None]]
+
+
+class FilesNotHere(RuntimeError):
+    """The drive has left the folder that holds its files."""
 
 
 class Home(enum.Enum):
@@ -33,24 +43,66 @@ class Home(enum.Enum):
     DATABASE = "database"
 
 
-class Records[R: Record](Iterator[R]):
-    """The rows a record's reader accepts. ``damaged`` counts the others, so it is read after the
-    walk."""
+@dataclass(frozen=True, slots=True)
+class Kept[R: Record]:
+    """A row its record's reader accepts, with its number in the stream and all that is stored."""
 
-    def __init__(self, record: type[R], rows: Iterator[Row | None]):
+    ord: int
+    row: Row
+    record: R
+
+
+class Read[R: Record](Iterator[Kept[R]]):
+    """The accepted rows among the lines. ``damaged`` counts the other lines passed so far, and
+    ``next_cursor`` is the number to read on from."""
+
+    def __init__(self, source: Stream | Table, lines: Lines, after: int, last: int | None):
         self.damaged = 0
-        self._record = record
-        self._rows = rows
+        self.next_cursor = after
+        self._source = source
+        self._lines = lines
+        self._last = last
 
-    def __next__(self) -> R:
-        for row in self._rows:
-            if row is not None:
-                try:
-                    return self._record.from_json(row)
-                except ValueError:
-                    pass
+    def __next__(self) -> Kept[R]:
+        while self.next_cursor != self._last:
+            number, row = next(self._lines)
+            if self._last is not None and number > self._last:
+                # Held rows leave a gap, and what lies behind it is for the next window.
+                self.next_cursor = self._last
+                break
+            self.next_cursor = number
+            if row is not None and (record := self._record(row)) is not None:
+                return Kept(number, row, record)
             self.damaged += 1
         raise StopIteration
+
+    def _record(self, row: Row) -> R | None:
+        try:
+            record = self._source.record.from_json(row)
+            if isinstance(self._source, Table) and self._source.key(row) is None:
+                return None
+        except ValueError:
+            return None
+        return record
+
+
+class Records[R: Record](Iterator[R]):
+    """The records of a read alone. ``damaged`` is read after the walk."""
+
+    def __init__(self, read: Read[R]):
+        self._read = read
+
+    @property
+    def damaged(self) -> int:
+        return self._read.damaged
+
+    def __next__(self) -> R:
+        return next(self._read).record
+
+
+def _refuse_unread(source: Stream | Table) -> None:
+    if source.record is None:
+        raise ValueError(f"{source.name} has no record to read its rows as")
 
 
 def _joined(one: Area, other: Area, limit: int) -> Area:
@@ -138,40 +190,130 @@ class Front:
     def rows(self, id: str, source: Stream | Table, *, part: int | None = None) -> Iterator[Row]:
         if self.home(id) is Home.DATABASE:
             return self.database.rows(id, source, part=part)
-        return (row for row in self._folder_rows(id, source, part) if row is not None)
-
-    def records(self, id: str, stream: Stream, *, part: int | None = None) -> Records:
-        if stream.record is None:
-            raise ValueError(f"{stream.name} has no record to read its rows as")
-        if self.home(id) is Home.DATABASE:
-            lines = self.database.lines(id, stream, part=part)
-            rows = (None if line.text is None else survey_rows.object_of(line.text)
-                    for line in lines)
-        else:
-            rows = self._folder_rows(id, stream, part)
-        return Records(stream.record, rows)
-
-    def _folder_rows(self, id: str, source: Stream | Table,
-                     part: int | None) -> Iterator[Row | None]:
-        """Each row, and None for each line that is not one."""
         if part is None:
-            return self._folder_pages(id, source.name)
-        integer(part, 1)
-        if isinstance(source, Table):
-            raise ValueError("a table's rows belong to no part")
-        found = [one for one in self.folders.load(id).parts if one.index == part]
-        # A part's file holds sightings, whichever stream was asked for.
-        return iter(self.folders.part_rows(id, found[0]) if found and source.selects else ())
+            return (row for _, page in self._folder_pages(id, source.name, 0, _PAGE)
+                    for row in page.rows)
+        return (row for _, row in self._folder_part(id, source, part, numbered=False))
 
-    def _folder_pages(self, id: str, name: str) -> Iterator[Row | None]:
-        cursor = 0
+    def kept(self, id: str, source: Stream | Table, after: int = 0, limit: int | None = None,
+             *, part: int | None = None) -> Read:
+        """The rows of the lines numbered above ``after``, up to the number ``after + limit``.
+        There may be more behind it where ``next_cursor`` reached that number. Of a part, ``limit``
+        lines of its own."""
+        _refuse_unread(source)
+        integer(after)
+        if limit is not None:
+            integer(limit, 1)
+        if self.home(id) is Home.DATABASE:
+            lines = self._database_lines(id, source, after, limit, part)
+        elif part is None:
+            lines = self._folder_lines(id, source, after, limit)
+        else:
+            lines = self._folder_part(id, source, part, numbered=True)
+        if part is None:
+            return Read(source, lines, after, None if limit is None else after + limit)
+        behind = (line for line in lines if line[0] > after)
+        return Read(source, islice(behind, limit), after, None)
+
+    def records(self, id: str, source: Stream | Table, *, part: int | None = None) -> Records:
+        _refuse_unread(source)
+        if part is not None and self.home(id) is Home.FOLDER:
+            # A part's own file is whole where the stream it was copied from may be damaged.
+            lines = self._folder_part(id, source, part, numbered=False)
+            return Records(Read(source, lines, 0, None))
+        return Records(self.kept(id, source, part=part))
+
+    def read_file(self, id: str, group: str, name: str) -> bytes:
+        if self.home(id) is Home.DATABASE:
+            raise FilesNotHere("This drive has moved, and its files cannot be opened yet.")
+        return self.folders.read_file(id, group, name)
+
+    def _database_lines(self, id: str, source: Stream | Table, after: int, limit: int | None,
+                        part: int | None) -> Lines:
+        if after and part is None and limit is not None and limit <= _PAGE:
+            # Lines are only walked from the first one. A page starts where it is asked to, and
+            # its rows need no numbers of their own where none is missing.
+            page = self.database.page(id, source, after, limit)
+            if page.next_cursor - after == len(page.rows):
+                return enumerate(page.rows, after + 1)
+        return ((line.ord, None if line.text is None else survey_rows.object_of(line.text))
+                for line in self.database.lines(id, source, part=part) if line.ord > after)
+
+    def _folder_pages(self, id: str, name: str, cursor: int,
+                      size: int) -> Iterator[tuple[int, Page]]:
+        """Each page with the cursor it was read from."""
         while True:
-            page = self.folders.read(id, name, cursor, _PAGE)
-            yield from page.rows
-            yield from repeat(None, page.dropped)
+            page = self.folders.read(id, name, cursor, size)
+            yield cursor, page
             if not page.rows or page.next_cursor <= cursor:
                 return
             cursor = page.next_cursor
+
+    def _folder_lines(self, id: str, source: Stream | Table, after: int,
+                      limit: int | None) -> Lines:
+        if isinstance(source, Table):
+            # A save replaces the whole file, so pages of it could come from two saves.
+            data = self.folders.read_snapshot(id, source.name).data
+            for number, line in enumerate(BytesIO(data), 1):
+                if number > after:
+                    yield number, _decode_line(line)
+            return
+        whole = None
+        size = _PAGE if limit is None else min(limit, _PAGE)
+        for cursor, page in self._folder_pages(id, source.name, after, size):
+            numbers = good = range(cursor + 1, page.next_cursor + 1)
+            if page.dropped:
+                # A page does not say which of its lines were damaged. No row is without a brace.
+                whole = whole or (place + 1 for place, row in self.folders.lines_with(
+                    id, source.name, (b"{",)) if row is not None)
+                behind = dropwhile(lambda number, cursor=cursor: number <= cursor, whole)
+                good = set(islice(behind, len(page.rows)))
+            rows = iter(page.rows)
+            for number in numbers:
+                yield number, next(rows) if number in good else None
+
+    def _folder_part(self, id: str, source: Stream | Table, part: int, *,
+                     numbered: bool) -> Lines:
+        """The lines of one part. A recorder's part has a file of its own without the numbers of
+        the stream, so ``numbered`` finds each row there again."""
+        integer(part)
+        session = self.folders.load(id)
+        found = next((one for one in session.parts if one.index == part), None)
+        if found is None:
+            # A folder's own list may give a part the number zero. No other drive has one.
+            integer(part, 1)
+        if isinstance(source, Table):
+            raise ValueError("a table's rows belong to no part")
+        # A part's rows are sightings, whichever stream was asked for.
+        if found is None or not source.selects:
+            return iter(())
+        if found.kind == FileKind.WIGLE:
+            return self._wigle_lines(session, part)
+        rows = self.folders.part_rows(id, found)
+        return self._numbered(id, rows) if numbered else enumerate(rows, 1)
+
+    def _numbered(self, id: str, rows: list[Row]) -> Lines:
+        lines = self._folder_lines(id, OBSERVATIONS, 0, None)
+        for row in rows:
+            number = next((number for number, stored in lines if stored == row), None)
+            if number is None:
+                raise ValueError(_INCOMPLETE)
+            yield number, row
+
+    def _wigle_lines(self, session: DriveSession, part: int) -> Lines:
+        """An imported file has no rows of its own. Its placed rows follow those of the files
+        listed before it, and a row that cannot be read is in none."""
+        owners = (one.index for one in session.parts if one.kind == FileKind.WIGLE
+                  for _ in range(one.rows))
+        for number, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
+            try:
+                seen = Observation.from_json(row) if row is not None else None
+            except ValueError:
+                continue
+            if seen is None or seen.lat is None or seen.rssi is None:
+                continue
+            if next(owners, None) == part:
+                yield number, row
 
     def area(self, box: Bounds, *, layers: frozenset[str] | None = None,
              session: str | None = None, limit: int = 2000) -> Area:

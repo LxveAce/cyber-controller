@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from importlib import import_module
@@ -9,6 +10,7 @@ import pytest
 from flask import Flask
 
 from src.core import install
+from src.core.drive import exports
 from src.core.drive import front as fronts
 from src.core.drive.folder_import import FolderImporter
 from src.core.drive.front import Front, Home
@@ -16,14 +18,19 @@ from src.core.drive.recorder import recover
 from src.core.drive.store import SessionStore
 from src.core.field import streams
 from src.core.field.codec import Page
+from src.core.field.drive import DrivePart, DriveSession
 from src.core.field.observation import Observation
-from src.core.field.streams import ALERTS, EVIDENCE, OBSERVATIONS, TRACK
+from src.core.field.source import FileKind
+from src.core.field.streams import AIRCRAFT, ALERTS, EVIDENCE, MESH_NODES, OBSERVATIONS, TRACK
 from src.core.field.survey_area import Area, Bounds, Point
 from src.core.field.surveydb import SurveyUnavailable, open_survey
 from src.core.geo import layers
+from src.core.wardrive import WIGLE_NUMERIC, csv_line, to_wigle_row_full
 from src.security import win_acl
 from src.ui.web.field_wiring import FieldContext, register_field_routes
 from tests import drive_folders as drives
+from tests.test_drive_report import saved
+from tests.test_drive_report import sighting as imported
 from tests.test_folder_checks import passes
 from tests.test_folder_import import wigle
 
@@ -44,8 +51,6 @@ UNFINISHED = {2: (ValueError, "Incomplete drive part.", [2])}
 # The parts a folder refuses and the database gives: why, and which of the drive's rows are theirs.
 ONLY_IN_THE_DATABASE = {
     drives.missing_part_file: {1: (FileNotFoundError, "No such file", [0, 1])},
-    wigle: {1: (ValueError, "Incomplete drive part.", [1]),
-            2: (ValueError, "Incomplete drive part.", [3])},
     drives.crash_after_journal: UNFINISHED, drives.crash_after_appends: UNFINISHED,
     drives.crash_after_manifest: UNFINISHED, drives.torn_partial: UNFINISHED,
     drives.torn_whole: UNFINISHED, drives.board_totals: UNFINISHED,
@@ -139,7 +144,7 @@ def test_a_folder_answers_as_the_store_does(tmp_path, store, make, opened):
                         id, entry.name, after, limit)
             assert list(front.rows(id, entry)) == whole(store, id, entry.name)
         for part in store.load(id).parts:
-            if part.index:
+            if part.kind is not FileKind.WIGLE:
                 assert told(lambda: list(front.rows(id, OBSERVATIONS, part=part.index))) == told(
                     lambda: store.part_rows(id, part))
         for limit in (2000, 2):
@@ -205,6 +210,179 @@ def test_a_refused_row_is_counted_and_the_good_ones_stay(tmp_path, both):
             move(both, id)
 
 
+def accepted(entry, row):
+    try:
+        entry.record.from_json(row)
+    except ValueError:
+        return False
+    return True
+
+
+def in_each_home(front, id):
+    """The front as it is, then once more if the drive could move into the database."""
+    yield front
+    if isinstance(move(front, id), DriveSession):
+        assert front.home(id) is Home.DATABASE
+        yield front
+
+
+@pytest.mark.parametrize("make", [*STOPPED, *CRASHED, wigle])
+def test_kept_rows_stand_where_a_page_counts_them(tmp_path, store, both, make):
+    id = make(tmp_path).name
+    store.recover_interrupted(recover)
+    for front in in_each_home(both, id):
+        for entry in SOURCES:
+            for size in (1, 7, 4096):
+                after = 0
+                while True:
+                    page = front.page(id, entry, after, size)
+                    if page.next_cursor == after:
+                        break
+                    read = front.kept(id, entry, after, page.next_cursor - after)
+                    found = list(read)
+                    assert read.next_cursor == page.next_cursor
+                    good = [row for row in page.rows if accepted(entry, row)]
+                    assert [one.row for one in found] == good
+                    assert read.damaged == page.dropped + len(page.rows) - len(good)
+                    # Reading on from a line gives the row that stands behind it.
+                    for one in found:
+                        assert next(front.kept(id, entry, one.ord - 1, 1)) == one
+                    after = page.next_cursor
+                assert list(front.kept(id, entry, after)) == []
+            every = front.kept(id, entry)
+            records = front.records(id, entry)
+            assert [one.record for one in every] == list(records)
+            assert every.damaged == records.damaged
+
+
+def test_the_row_after_a_refused_one_keeps_its_number(tmp_path, both):
+    id = drives.refused_row(tmp_path).name
+    for front in in_each_home(both, id):
+        stored = list(front.rows(id, OBSERVATIONS))
+        read = front.kept(id, OBSERVATIONS)
+        assert [(one.ord, one.row) for one in read] == [
+            (1, stored[0]), (3, stored[2]), (4, stored[3])]
+        assert (read.damaged, read.next_cursor) == (1, 4)
+        assert front.kept(id, OBSERVATIONS, 1, 1).next_cursor == 1
+        last = front.kept(id, OBSERVATIONS, 1, 1)
+        assert (list(last), last.damaged, last.next_cursor) == ([], 1, 2)
+
+
+def test_a_kept_row_has_what_its_record_does_not_carry(tmp_path, store, both):
+    session = store.create("import", "marked")
+    store.append(session.id, "observations", [imported(), dict(imported(2), withheld=True)])
+    store.save(replace(session, state="stopped"))
+    for front in in_each_home(both, session.id):
+        first, second = front.kept(session.id, OBSERVATIONS)
+        assert "withheld" not in first.row and second.row["withheld"] is True
+        assert second.record == Observation.from_json(imported(2))
+
+
+@pytest.mark.parametrize("entry, name", [(AIRCRAFT, "icao"), (MESH_NODES, "node_id")])
+def test_a_table_counts_what_a_snapshot_counts(tmp_path, store, both, entry, name):
+    id = drives.clean_full(tmp_path).name
+    good, = store.read(id, entry.name, 0, 5).rows
+    refused = dict(good, last_seen="late", **{name: "ABC124"})
+    keyless = {key: value for key, value in good.items() if key != name}
+    store.write_snapshot(id, entry.name, [refused, keyless, good])
+    snapshot = store.read_snapshot(id, entry.name)
+    assert (len(snapshot.rows), snapshot.damaged) == (1, 2)
+    for front in in_each_home(both, id):
+        read = front.kept(id, entry)
+        assert [(one.ord, one.row) for one in read] == [(3, row) for _, row in snapshot.rows]
+        assert (read.damaged, read.next_cursor) == (snapshot.damaged, 3)
+        records = front.records(id, entry)
+        assert (list(records), records.damaged) == ([entry.record.from_json(good)], 2)
+    assert both.home(id) is Home.DATABASE
+
+
+@pytest.mark.parametrize("make", [drives.imported_wigle, wigle])
+def test_a_wigle_part_of_a_folder_is_what_its_export_holds(tmp_path, store, make):
+    id = make(tmp_path).name
+    front = Front(store, None, "")
+    stored = whole(store, id, "observations")
+    for part, place in zip(store.load(id).parts, (2, 4), strict=True):
+        text = exports.export(store, id, "wigle", part.index)[1].decode()
+        records = list(front.records(id, OBSERVATIONS, part=part.index))
+        assert text.splitlines()[2:] == [
+            csv_line(to_wigle_row_full(one), WIGLE_NUMERIC) for one in records] != []
+        assert list(front.rows(id, OBSERVATIONS, part=part.index)) == [stored[place - 1]]
+        assert [(one.ord, one.row) for one in front.kept(id, OBSERVATIONS, part=part.index)] == [
+            (place, stored[place - 1])]
+
+
+def test_a_refused_row_between_two_wigle_parts_is_in_neither(tmp_path, store, both):
+    parts = tuple(DrivePart(i, f"{i}.csv", FileKind.WIGLE, 2, 0, None, "complete", 1200)
+                  for i in (1, 2))
+    rows = [imported(1), imported(2), dict(imported(3), rssi=1), imported(4),
+            imported(5, lat=None, lon=None), imported(6)]
+    id = saved(store, *rows, parts=parts)
+    for front in in_each_home(both, id):
+        for part, places in ((1, [1, 2]), (2, [4, 6])):
+            read = front.kept(id, OBSERVATIONS, part=part)
+            assert [one.ord for one in read] == places
+            assert read.damaged == 0
+            assert [row["address"] for row in front.rows(id, OBSERVATIONS, part=part)] == [
+                rows[place - 1]["address"] for place in places]
+            assert len(list(front.records(id, OBSERVATIONS, part=part))) == 2
+    assert both.home(id) is Home.DATABASE
+
+
+def test_a_recorder_part_keeps_the_numbers_of_its_rows(tmp_path, both):
+    id = drives.part_removed(tmp_path).name
+    for front in in_each_home(both, id):
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, part=1)] == [1, 2]
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, part=3)] == [5, 6]
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, 5, part=3)] == [6]
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, 0, 1, part=3)] == [5]
+        assert list(front.kept(id, TRACK, part=1)) == []
+
+
+def test_a_part_whose_lines_are_damaged_still_reads_from_its_own_file(tmp_path, store):
+    id = drives.damaged_middle(tmp_path).name
+    front = Front(store, None, "")
+    records = front.records(id, OBSERVATIONS, part=1)
+    assert ([one.seq for one in records], records.damaged) == ([1, 2], 0)
+    with pytest.raises(ValueError, match="Incomplete drive part"):
+        list(front.kept(id, OBSERVATIONS, part=1))
+
+
+def test_a_window_does_not_end_early_at_rows_that_are_held(tmp_path, both):
+    id = drives.clean_full(tmp_path).name
+    move(both, id)
+    with closing(sqlite3.connect(tmp_path / "survey" / "survey.db")) as database, database:
+        database.execute("UPDATE part SET held = 1 WHERE idx = 1")
+    read = both.kept(id, OBSERVATIONS, 0, 2)
+    assert (list(read), read.damaged, read.next_cursor) == ([], 0, 2)
+    assert [one.ord for one in both.kept(id, OBSERVATIONS, 1, 2)] == [3]
+    assert [one.ord for one in both.kept(id, OBSERVATIONS, 2, 2)] == [3, 4]
+
+
+def test_what_kept_is_asked_is_checked(tmp_path, store, both):
+    id = drives.clean_full(tmp_path).name
+    for front in in_each_home(both, id):
+        for ask in (dict(after=-1), dict(limit=0), dict(after="1"), dict(part=0), dict(part="1")):
+            with pytest.raises(ValueError):
+                front.kept(id, OBSERVATIONS, **ask)
+
+
+@pytest.mark.parametrize("make", STOPPED)
+def test_a_saved_file_opens_only_from_a_folder(tmp_path, store, both, make):
+    path = make(tmp_path)
+    id = path.name
+    source = store.add_original(id, "upload.csv", b"one\n")
+    store.save(replace(store.load(id), files=(source,)))
+    names = [("originals", "upload.csv"), ("originals", "missing"),
+             *(("parts", part.filename) for part in store.load(id).parts)]
+    for group, name in names:
+        assert told(lambda: both.read_file(id, group, name)) == told(
+            lambda: store.read_file(id, group, name))
+    assert both.read_file(id, "originals", "upload.csv") == b"one\n"
+    if isinstance(move(both, id), DriveSession):
+        with pytest.raises(fronts.FilesNotHere, match=r"^[A-Z][^.]+\.$"):
+            both.read_file(id, "originals", "upload.csv")
+
+
 @pytest.mark.parametrize("make", [drives.damaged_middle, drives.torn_partial])
 def test_a_line_that_is_no_row_is_counted_with_the_refused(tmp_path, store, both, make):
     id = make(tmp_path).name
@@ -229,8 +407,10 @@ def test_a_line_that_is_no_row_is_counted_with_the_refused(tmp_path, store, both
     lambda front, id: front.rows(id, TRACK),
     lambda front, id: front.rows(id, OBSERVATIONS, part=1),
     lambda front, id: front.records(id, TRACK),
+    lambda front, id: front.kept(id, TRACK),
+    lambda front, id: front.read_file(id, "originals", "x"),
     lambda front, id: front.area(WORLD, session=id),
-], ids="home session revision page rows part records area".split())
+], ids="home session revision page rows part records kept file area".split())
 def test_an_unknown_drive_is_refused_alike(store, both, ask, opened):
     front = both if opened else Front(store, None, "")
     with pytest.raises(FileNotFoundError, match="^unknown session$"):
