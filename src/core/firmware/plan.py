@@ -39,6 +39,7 @@ from src.core.firmware.request import (
     TailsImage,
     Target,
 )
+from src.core.firmware.resolvers import Build, Release
 from src.core.firmware.schema import (
     Board,
     FlashChip,
@@ -51,43 +52,6 @@ from src.core.firmware.schema import (
     YourFile,
 )
 from src.core.firmware_file import AppPlace, NoPlace
-
-
-@dataclass(frozen=True, slots=True)
-class Build:
-    """One file that can be written, as its release lists it or as it was found on this
-    computer."""
-
-    name: str
-    #: Empty where its release and its profile do not tell it.
-    chip: str = ""
-    label: str = ""
-    url: str = ""
-    #: The tag it is of. A kept copy has its own, which the newest release need not have.
-    release: str = ""
-    #: The board it is for, by the word its name has for it.
-    board: str = ""
-    #: How it is flashed, where that is not its profile's way.
-    backend: str = ""
-    offset: int | None = None
-    #: Of what lies at ``url``: the file, or the archive that ``member`` is in.
-    size: int | None = None
-    digest: str = ""
-    updated_at: str = ""
-    pin: Sha256 | None = None
-    member: str = ""
-    #: The files beside it in the archive that the board starts from, each with its place.
-    support_members: tuple[tuple[str, int], ...] = ()
-    older_builds: int = 0
-    #: A sentence on what could not be checked of it. The person is asked before it is written.
-    not_checked: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class Release:
-    builds: tuple[Build, ...] = ()
-    #: Whole sentences on why there is no list of builds.
-    not_asked: str = ""
 
 
 @dataclass(frozen=True, slots=True)
