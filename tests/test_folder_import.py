@@ -696,6 +696,7 @@ def test_one_attempt_lasts_until_its_refusal_is_kept(tmp_path, importer, monkeyp
     def kept(*args, **kwargs):
         if len(seen) == 3:
             overlap()
+        assert busy(importer.stage, other.name) == "busy"
         return keep.refuse(*args, **kwargs)
 
     monkeypatch.setattr(importer, "compare", compared)
