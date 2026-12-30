@@ -1274,6 +1274,8 @@ class _Work:
 class FlashEngine:
     """Route each flash to its profile's backend."""
 
+    Busy = _PortBusy
+
     def __init__(self, *, arbiter: PortArbiter = desktop_ports) -> None:
         self._status = FlashStatus.IDLE
         self._arbiter = arbiter

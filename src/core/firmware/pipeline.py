@@ -1,14 +1,54 @@
-"""What a job on a board comes to: one of four outcomes, read in one place from the way its tool
-ended, and the last event a page gets of it.
+"""The one road for a job on a board: hold it, read it, plan, fetch, check, clear, perform,
+conclude. Each step takes what only the step before it can make, so none can be left out.
+
+What a job comes to is one of four outcomes, read in one place from the way its tool ended, and
+the last event a page gets of it says no more.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+import hashlib
+import logging
+import ntpath
+import os
+import re
+import shutil
+import tempfile
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
+from importlib import metadata
+from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal, NoReturn
 
-from src.core import tool_process
-from src.core.firmware.backend import Commit, Stages, Verdict
+from src.core import (
+    admission,
+    backup,
+    downloads,
+    firmware_file,
+    firmware_files,
+    flash_backends,
+    flash_core,
+    kept_files,
+    tool_process,
+)
+from src.core.admission import Admitted, Door, NotAdmitted, Staged
+from src.core.firmware import fetch, images, toolrun
+from src.core.firmware import registry as firmwares
+from src.core.firmware.backend import (
+    Backend,
+    Commit,
+    FromPackage,
+    FromTool,
+    Program,
+    Stages,
+    Verdict,
+    backends,
+)
+from src.core.firmware.backends import esptool
+from src.core.firmware.fetch import KeptFile
+from src.core.firmware.images import Checked
 from src.core.firmware.outcome import (
     NOT_KNOWN,
     Failed,
@@ -18,9 +58,36 @@ from src.core.firmware.outcome import (
     Unknown,
     Written,
 )
+from src.core.firmware.plan import (
+    BoardRead,
+    CopyToVolume,
+    File,
+    FileRef,
+    Folder,
+    FromBoard,
+    Known,
+    Plan,
+    Port,
+    RunTool,
+    resolve,
+)
+from src.core.firmware.request import (
+    Backup,
+    Erase,
+    Firmware,
+    OnDrive,
+    OnPort,
+    OwnFile,
+    Probe,
+    Request,
+    Restore,
+)
+from src.core.firmware.resolvers import Build, Release, builds, way
+from src.core.firmware.schema import GithubRelease, How, Profile
 from src.core.firmware.toolrun import (
     CutShort,
     Ended,
+    Line,
     NotSeenGone,
     NotStarted,
     StoppedBeforeStart,
@@ -30,9 +97,16 @@ from src.core.firmware.toolrun import (
     observed_in,
     tells_of_writes,
 )
+from src.core.port_arbitration import canonical_port
+from src.core.storage import paths as app_paths
+from src.security import win_acl
+from src.security.win_acl import Protection
 
 if TYPE_CHECKING:
-    from src.core.firmware.plan import Plan
+    from src.core.firmware.registry import Registry
+    from src.core.flash_engine import FlashEngine
+
+log = logging.getLogger(__name__)
 
 JobKind = Literal["flash", "backup", "restore", "erase", "flash-file"]
 
@@ -287,3 +361,586 @@ def _conclude(job: JobKind, end: ToolEnd | Performed, *,
         outcome, files = replace(outcome, message=f"{outcome.message} {files}"), ""
     # What is left of it speaks of a write, which neither a refusal nor an unknown end claims.
     return outcome, tuple(line for line in (told, files) if line)
+
+
+#: What a job of each kind is called. The others go to a drive or to a probe, and have no door yet.
+_JOB_KINDS: Mapping[type, JobKind] = {
+    Firmware: "flash", OwnFile: "flash-file", Backup: "backup", Restore: "restore",
+    Erase: "erase"}
+_NO_PROBE = "The app cannot start the panel probe this way yet."
+_NO_DRIVE_DOOR = "The app cannot write a drive this way yet."
+_NO_UF2_DOOR = "The app cannot copy a file to a UF2 drive this way yet."
+_NO_LISTING = "The app cannot list the files of this firmware's latest release this way yet."
+_NO_MAKER = "The app cannot make the {role} file for this flash yet."
+_NO_FOLDER = ("The app found no folder that it can close to other accounts on this computer, for "
+              "the files of this job.")
+_NOT_THE_PLAN = "What the app would do now is not what was reviewed. Look at the plan again."
+_A_PATH = "The plan names a file on this computer that the app did not check."
+_NOT_A_WRITE = "The plan does not say that its tool writes the board."
+_ANOTHER_WAY = "This build is flashed another way than its firmware. Choose the build by its name."
+_NO_RECORD = ("{name} has no record of the chip it was taken from and of its SHA-256, so it cannot "
+              "be held against the board.")
+_RECORD_DIFFERS = ("{name} no longer matches the SHA-256 that was recorded when it was taken, so "
+                   "it is not the backup it was. Take a new one.")
+_CUT_SHORT = ("The size of the flash could not be read, so 4 MB were read. If the board has more, "
+              "this backup is cut short.")
+_MIB = 1024 * 1024
+#: What reads a backup is the plan's, and what a backup is named and recorded as is not.
+_BACKUPS = frozenset({"backup", esptool._FIRST_4_MB})
+#: ``flash_engine`` removes a folder of this name from the temporary folder a day after a tool that
+#: was not seen gone kept it from being removed.
+_FOLDER_NAME = "cc-flash-"
+#: How long the program may take to say its version.
+_VERSION_WAIT = 15.0
+
+
+class Held:
+    """The port of a job, while the job has it. ``_hold`` makes it."""
+
+    __slots__ = ("port", "_thread", "_open", "_read", "_at_the_end")
+
+    port: str
+
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("A Held is made by _hold.")
+
+    def read_board(self, on_line: Line) -> BoardRead:
+        """What the board says of itself. The port is opened once, and each later call gives the
+        first answer.
+
+        Raises:
+            RuntimeError: the work no longer holds the port, or another thread does.
+            TargetChanged: the board is another one than before. Nothing was started.
+        """
+        if not self._is_here():
+            raise RuntimeError("The board is read by the thread that holds its port.")
+        if self._read is None:
+            board = flash_core.read_board(self.port, on_line)
+            self._read = BoardRead(board.chip or "", board.flash_mb, board.why, board.said)
+        return self._read
+
+    def _is_open(self) -> bool:
+        return self._open
+
+    def _is_here(self) -> bool:
+        return self._open and self._thread == threading.get_ident()
+
+
+@contextmanager
+def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held | Refused]:
+    """Hold what *request* goes to, for as long as the block lasts. It opens nothing. A job with no
+    port is held as *backend*, so that two through one tool do not run at once."""
+    kind, target = _JOB_KINDS[type(request.job)], request.target
+    named = target.port if isinstance(target, OnPort) else ""
+    port = named or flash_backends.held_as(backend)
+    with ExitStack() as at_the_end:
+        try:
+            at_the_end.enter_context(engine._port_guard(
+                port, kind, request.work_id, target.same_board if named else None))
+        except engine.Busy as taken:
+            words = str(taken) or (
+                f"Port {port} is busy with another flash, backup or erase." if named
+                else flash_backends.another_flash(backend))
+            answer = _refused(kind, words, "busy")
+        except tool_process.TargetChanged as changed:
+            answer = _refused(kind, _another_board(changed, port), "another board")
+        else:
+            answer = object.__new__(Held)
+            answer.port, answer._thread = canonical_port(port), threading.get_ident()
+            answer._open, answer._read, answer._at_the_end = True, None, at_the_end
+            # The folders are put on the stack later, so they are removed before this.
+            at_the_end.callback(setattr, answer, "_open", False)
+        yield answer
+
+
+def _refused(kind: JobKind, words: str, why: str) -> Refused:
+    return Refused(f"{_NOT_DONE[kind]} {words}", why)
+
+
+def _cancelled(kind: JobKind) -> Refused:
+    return Refused(f"Cancelled. {_NOT_DONE[kind]}", "cancelled")
+
+
+def _another_board(changed: tool_process.TargetChanged, port: str) -> str:
+    return str(changed) or (
+        f"The board on {port} changed or could not be confirmed, so the next tool did not start. "
+        "Refresh and choose the board again.")
+
+
+def run(request: Request, tell: Line, *, engine: FlashEngine,
+        registry: Registry | None = None) -> Result:
+    """Do *request*, and say what it came to. *tell* gets each line of the run. A step that refuses
+    ends the job, and nothing after it runs."""
+    job, target = request.job, request.target
+    if isinstance(job, Probe) or isinstance(target, OnDrive):
+        words = _NO_PROBE if isinstance(job, Probe) else _NO_DRIVE_DOOR
+        return Result("flash", _refused("flash", words, "no way"))
+    kind = _JOB_KINDS[type(job)]
+    registry = firmwares.registry() if registry is None else registry
+    how = _way_of(request, registry)
+    if how is None:
+        return Result(kind, resolve(request, Known(registry)))
+    known_so_far: dict[str, object] = {}
+    with _hold(request, how.with_, engine) as held:
+        try:
+            outcome = held if isinstance(held, Refused) else _steps(
+                held, request, how, registry, engine, tell, known_so_far)
+        except (NotAdmitted, tool_process.StaleMark) as error:
+            outcome = _refused(kind, str(error), "not admitted")
+        except tool_process.TargetChanged as changed:
+            outcome = _refused(kind, _another_board(changed, held.port), "another board")
+        except downloads.Cancelled:
+            outcome = _cancelled(kind)
+    return Result(kind, outcome, **known_so_far)
+
+
+def _steps(held: Held, request: Request, how: How, registry: Registry, engine: FlashEngine,
+           tell: Line, known_so_far: dict[str, object]) -> Outcome:
+    """The steps of ``run`` once the port is held. *known_so_far* gets the fields of its
+    ``Result``, which stay where a later step raises."""
+    kind = _JOB_KINDS[type(request.job)]
+    record, board = backends()[how.with_], None
+    if record.reads_board and isinstance(request.target, OnPort):
+        board = held.read_board(tell)
+        known_so_far.update(chip=board.chip, not_read=board.why)
+        if tool_process.stop_asked():
+            return _cancelled(kind)
+    known = _gathered(request, how, record, registry, board, engine)
+    if isinstance(known, Refused):
+        return known
+    if known.release:
+        known_so_far["not_asked"] = known.release.not_asked
+    plan = resolve(request, known)
+    if isinstance(plan, Refused):
+        return plan
+    known_so_far.update(plan=plan, chip=plan.chip, mode=plan.mode,
+                        release=plan.build.release if plan.build else "")
+    if request.reviewed is not None and plan.digest() != request.reviewed:
+        return _refused(kind, _NOT_THE_PLAN, "another plan")
+    if isinstance(plan.write, CopyToVolume):
+        return _refused(kind, _NO_UF2_DOOR, "no way")
+    if plan.backend != record.name:
+        return _refused(kind, _ANOTHER_WAY, "another way")
+    if _names_a_path(plan):
+        return _refused(kind, _A_PATH, "not checked")
+
+    checked = _checked_files(held, request, plan, record, tell)
+    if isinstance(checked, Refused):
+        return checked
+    known_so_far["kept_copy"] = next((
+        proof.file.kept_on for proof in checked.values()
+        if proof.file.from_kept and proof.file.release == known_so_far["release"]), "")
+    # Before the pass: a value that the board gives stands in the arguments of the write, and work
+    # that only reads a board can be stopped without a word on a write.
+    plan = _read_first(held, request, plan, known, checked, record, engine, tell, known_so_far)
+    if not isinstance(plan, Plan):
+        return plan
+    known_so_far["plan"] = plan
+    if isinstance(plan.write, Refused):
+        return plan.write
+    if not isinstance(plan.write, RunTool):
+        return _refused(kind, _NOT_A_WRITE, "not a write")
+    version = _version_of(record, plan.write.program, tell)
+    cleared = _clear(held, plan, checked, engine)
+    if isinstance(cleared, Refused):
+        return cleared
+    admitted, command = cleared
+    end = _perform(held, plan, admitted, record, tell)
+    outcome, lines = _conclude(kind, end, ended=record.ended, stages=record.stages.get(version),
+                               command=command)
+    for line in lines:
+        toolrun._tell(tell, tool_process.RunnerNotice(line))
+    return outcome
+
+
+def _way_of(request: Request, registry: Registry) -> How | None:
+    """How ``resolve`` goes about *request*, which is asked before a board is read: a job with no
+    port is held by the name of its tool. None where the firmware is not known."""
+    job = request.job
+    if not isinstance(job, Firmware):
+        return How("esptool", backends()["esptool"].options())
+    profile = registry.find(job.profile)
+    if not isinstance(profile, Profile):
+        return None
+    name, chip = way(profile, job.build)
+    board = next((each for each in profile.boards if each.name == job.board), None)
+    if name != profile.flash.with_ and (board is None or board.chip in (None, chip)):
+        return How(name, backends()[name].options())
+    return profile.how_for(board)
+
+
+def _gathered(request: Request, how: How, record: Backend, registry: Registry,
+              board: BoardRead | None, engine: FlashEngine) -> Known | Refused:
+    """What the plan goes by. Nothing is fetched and no program is started for it."""
+    release = file = None
+    if isinstance(request.job, Firmware):
+        profile = registry.find(request.job.profile)
+        release = builds(profile)
+        if isinstance(profile.source, GithubRelease) and not release.not_asked:
+            release = Release(not_asked=_NO_LISTING)
+    elif isinstance(request.job, OwnFile | Restore):
+        file = _own_file(request.job)
+        if isinstance(file, Refused):
+            return file
+    # The record of esptool finds no program: the app brings it, and its module says how it runs.
+    program = (esptool.installed() if record is esptool.BACKEND
+               else record.find(how.options) if record.find else Program())
+    volumes = {row["drive"]: row["label"] for row in engine.uf2_drives()
+               } if record.name == "uf2" else {}
+    return Known(registry, board, release, file, {record.name: program}, volumes)
+
+
+def _own_file(job: OwnFile | Restore) -> Build | Refused:
+    if isinstance(job, OwnFile):
+        what = firmware_files.what_is(job.name)
+        if what is None:
+            return Refused(f"Nothing was written. There is no firmware file called {job.name}.",
+                           "no file")
+        return Build(job.name, what.chip, job.name, pin=job.sha256)
+    path = backup.path_of(job.name)
+    if path is None:
+        return Refused(f"Nothing was written. There is no backup called {job.name}.", "no file")
+    kept = backup.record_of(path)
+    if not kept.get("sha256") or not kept.get("chip"):
+        return _refused("restore", _NO_RECORD.format(name=job.name), "no record")
+    if kept["sha256"] != job.sha256:
+        return _refused("restore", _RECORD_DIFFERS.format(name=job.name), "changed")
+    return Build(job.name, kept["chip"], job.name, pin=job.sha256)
+
+
+def _names_a_path(plan: Plan) -> bool:
+    """Whether a start of *plan* has a file of this computer among its words. A word with no dot and
+    no slash is not looked for: a file that lies about can be called as a command of a tool is."""
+    words = {part for step in (*plan.reads, plan.write) if isinstance(step, RunTool)
+             for word in step.argv if isinstance(word, str)
+             for part in (word, word.rpartition("=")[2])}
+    return any(os.path.isabs(word) or any(sign in word for sign in "./\\") and os.path.isfile(word)
+               for word in words)
+
+
+def _checked_files(held: Held, request: Request, plan: Plan, record: Backend, tell: Line,
+                   ) -> dict[str, Checked] | Refused:
+    """Have each file of *plan* here, and hold it to the plan and to the board."""
+    kind = _JOB_KINDS[type(plan.job)]
+    checked: dict[str, Checked] = {}
+    if not plan.files:
+        return checked
+    folder = _closed_folder(held)
+    if folder is None:
+        return _refused(kind, _NO_FOLDER, "no folder")
+    for ref in plan.files:
+        if ref.role in checked:
+            raise ValueError(f"two files of the plan have the role {ref.role}")
+        proof = _file_of(ref, request, plan, folder.path, tell)
+        if isinstance(proof, KeptFile):
+            proof = images.check(proof, ref.expect, takes=record.takes)
+        if isinstance(proof, Checked) and held._read is not None:
+            proof = images.against_board(proof, held._read)
+        if isinstance(proof, Refused):
+            return replace(proof, reason=f"{_NOT_DONE[kind]} {proof.reason}")
+        checked[ref.role] = proof
+    return checked
+
+
+def _file_of(ref: FileRef, request: Request, plan: Plan, folder: str,
+             tell: Line) -> KeptFile | Refused:
+    job, build = request.job, plan.build
+    if not ref.url:
+        if isinstance(job, OwnFile | Restore) and ref.name == job.name:
+            store = "firmware-files" if isinstance(job, OwnFile) else "backups"
+            return fetch.staged(job.name, job.sha256, store=store, role=ref.role)
+        return Refused(_NO_MAKER.format(role=ref.role), "no file")
+    # What is said of the build is not true of a boot file that comes from another place.
+    said = downloads.Said(updated_at=build.updated_at, chip=build.chip, label=build.label,
+                          firmware=plan.profile, release=build.release, build=build.name,
+                          ) if build and build.url == ref.url else downloads.Said()
+    with downloads.for_work(SimpleNamespace(is_set=tool_process.stop_asked)):
+        return fetch.obtain(ref, purpose=fetch.Purpose.FIRMWARE, into=folder,
+                            network=request.network, said=said, on_line=tell)
+
+
+def _read_first(held: Held, request: Request, plan: Plan, known: Known,
+                checked: Mapping[str, Checked], record: Backend, engine: FlashEngine, tell: Line,
+                known_so_far: dict[str, object]) -> Plan | Outcome:
+    """Run the starts of *plan* that write nothing, and give the plan that they leave: the board's
+    own table fills the places of the write. A job that is a backup is done with them, so its
+    outcome comes back in the place of a plan."""
+    kind, table = _JOB_KINDS[type(plan.job)], None
+    made: Outcome = Refused(_NOT_DONE["backup"], "")
+    for step in plan.reads:
+        if left := engine._left_on_the_port():
+            return _refused(kind, left, "port held")
+        if tool_process.stop_asked():
+            return _cancelled(kind)
+        output = next((word.role for word in step.argv
+                       if isinstance(word, File) and word.role not in checked), "")
+        if output in _BACKUPS:
+            made = _back_up(held, step, output, plan, record, tell, known_so_far)
+            if kind != "backup" and not isinstance(made, Written):
+                words, why = ((made.reason, made.why) if isinstance(made, Refused)
+                              else (made.message, made.stopped))
+                return Refused(f"Pre-flash backup did not pass: {words} {_NOT_DONE[kind]}",
+                               why or "no backup")
+            continue
+        paths = {role: proof.file.path for role, proof in checked.items()}
+        if output:
+            folder = _closed_folder(held)
+            if folder is None:
+                return _refused(kind, _NO_FOLDER, "no folder")
+            paths[output] = os.path.join(folder.path, "read")
+        end = _start(step, held.port, paths, record, tell)
+        if isinstance(end, Refused):
+            return replace(end, reason=f"{_NOT_DONE[kind]} {end.reason}")
+        if refusal := _not_read_well(kind, end, record):
+            return refusal
+        if output == esptool._BOARDS_TABLE:
+            try:
+                table = Path(paths[output]).read_bytes()
+            except OSError:
+                log.warning("the partition table of a board could not be read back", exc_info=True)
+                return _refused(kind, "The board's partition table could not be read.",
+                                "not read")
+    if kind == "backup":
+        return made
+    if table is None or known.board is None:
+        return plan
+    size = known.board.flash_mb
+    place = firmware_file.app_place(table, size * _MIB if size else None)
+    return resolve(request, replace(known, board=replace(known.board, place=place)))
+
+
+def _not_read_well(kind: JobKind, end: ToolEnd, record: Backend) -> Refused | None:
+    """Why the job goes no further after a start that writes nothing. None: it does."""
+    match end:
+        case NotStarted(why=why):
+            return _refused(kind, why, "")
+        case StoppedBeforeStart() | CutShort(by="cancelled", gone=True):
+            return _cancelled(kind)
+        case Ended():
+            verdict = record.ended(end)
+            words = verdict.message or "The tool failed at a step before the write."
+            return None if verdict.ok else _refused(kind, words, "")
+    stopped = _stopped_by(end)
+    words = (tool_process.NOT_SEEN_GONE if not _seen_gone(end)
+             else "The app stopped the tool at a step before the write.")
+    return _refused(kind, words, stopped)
+
+
+def _back_up(held: Held, step: RunTool, role: str, plan: Plan, record: Backend, tell: Line,
+             known_so_far: dict[str, object]) -> Outcome:
+    """Read the board's flash into the store of backups, under a name of its own."""
+    board, job = held._read, plan.job
+    detected = board is not None and bool(board.flash_mb)
+    size = board.flash_mb * _MIB if detected else esptool._4_MB
+    suffix = "" if isinstance(job, Backup) else "before flash"
+    try:
+        path = backup.new_path(plan.chip, suffix)
+    except OSError as error:
+        log.warning("the store of backups could not be written to", exc_info=True)
+        return Failed("No backup was made. The store of backups could not be written to, so the "
+                      f"board's flash was not read. The system said: {error.strerror}.")
+    made = False
+    try:
+        end = _start(step, held.port, {role: path}, record, tell)
+        if isinstance(end, Refused):
+            return end
+        outcome, _lines = _conclude("backup", end, ended=record.ended, stages=None, command=())
+        if not isinstance(outcome, Written):
+            return outcome
+        got = os.path.getsize(path) if os.path.isfile(path) else 0
+        if got != size:
+            return Failed(f"Backup failed. The file came out {got} bytes long, and {size} were "
+                          "asked for. It was removed.")
+        kept_files.secure_file(path)
+        try:
+            digest = backup.write_meta(
+                path, chip=plan.chip, port=held.port, flash_size=hex(size),
+                size_detected=detected,
+                label=job.label if isinstance(job, Backup) else suffix)
+        except OSError as error:
+            log.warning("the record of a backup could not be written", exc_info=True)
+            return Failed("Backup failed. The record of the backup could not be written, so the "
+                          f"backup was removed. The system said: {error.strerror}.")
+        made = True
+    finally:
+        backup.let_go(path, made=made)
+    name = os.path.basename(path)
+    if isinstance(job, Backup):
+        known_so_far.update(made=name, size=size, sha256=digest, size_detected=detected)
+        return outcome if detected else Written(outcome.verified, _CUT_SHORT)
+    known_so_far["backup_name"] = name
+    return outcome
+
+
+def _start(step: RunTool, port: str, paths: Mapping[str | Folder, str], record: Backend,
+           tell: Line) -> ToolEnd | Refused:
+    """Run a start of the plan that writes nothing to the board."""
+    argv = _argv(step, port, paths)
+    if isinstance(argv, Refused):
+        return argv
+    # A step that says it writes the board has no Touch, and the ValueError is a fault of its plan.
+    return toolrun.run_tool(tool_process.Command(argv, tool_process.Touch(step.touches)), tell,
+                            **_run_as(record, argv))
+
+
+def _argv(step: RunTool, port: str,
+          paths: Mapping[str | Folder, str]) -> tuple[str, ...] | Refused:
+    """The words that start *step*, with what each stand-in in them stands for."""
+    words = list(step.program.start)
+    for word in step.argv:
+        match word:
+            case Port():
+                words.append(port)
+            case File(role=role, prefix=prefix) if role in paths:
+                words.append(prefix + paths[role])
+            case Folder() if word in paths:
+                words.append(paths[word])
+            case File(role=role):
+                return Refused(f"The app has not checked the {role} file.", "not checked")
+            case Folder(roles=roles):
+                return Refused(f"The app has not checked these files: {', '.join(roles)}.",
+                               "not checked")
+            case FromBoard(what=what):
+                return Refused(f"The board has not told the {what}.", "not read")
+            case _:
+                words.append(word)
+    return tuple(words)
+
+
+def _run_as(record: Backend, argv: Sequence[str]) -> dict:
+    return {"name": record.tool or record.name, "env": flash_core._tool_environment(),
+            "silence": (tool_process.ESPTOOL_SILENCE if flash_core._runs_esptool(argv)
+                        else tool_process.TOOL_SILENCE)}
+
+
+def _version_of(record: Backend, program: Program, tell: Line) -> str:
+    """The version of the tool that is about to run, or "" where it is not known. No table of
+    another version is taken in its place."""
+    match record.version:
+        case FromPackage(package=package):
+            try:
+                return metadata.version(package)
+            except metadata.PackageNotFoundError:
+                return ""
+        case FromTool(forms=forms, pattern=pattern) if program.start:
+            called = ntpath.basename(program.start[0]).lower().removesuffix(".exe")
+            for words in forms.get(called, ()):
+                argv = (*program.start, *words)
+                end = toolrun.run_tool(
+                    tool_process.Command(argv, tool_process.Touch.COMPUTER), tell,
+                    **_run_as(record, argv) | {"silence": _VERSION_WAIT}, whole=_VERSION_WAIT)
+                found = (re.search(pattern, "\n".join(end.said))
+                         if isinstance(end, Ended) and end.code == 0 else None)
+                if found:
+                    return found.group(1)
+    return ""
+
+
+def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
+           engine: FlashEngine) -> tuple[Admitted, tuple[str, ...]] | Refused:
+    """The pass for the write of *plan*, and the words that start its tool. Each file of the write
+    is copied into a folder of its own, and the tool is handed the copy that was held to what was
+    checked. The mark is asked for last, in one step with a look at whether the work was asked to
+    stop."""
+    kind, write = _JOB_KINDS[type(plan.job)], plan.write
+    if not held._is_here():
+        return _refused(kind, "The write was asked for by work that does not hold the port.",
+                        "not held")
+    if not isinstance(write, RunTool) or write.touches != "writes board":
+        return _refused(kind, _NOT_A_WRITE, "not a write")
+    singles = {word.role for word in write.argv if isinstance(word, File)}
+    folders = [word for word in write.argv if isinstance(word, Folder)]
+    for role in sorted(singles.union(*(folder.roles for folder in folders))):
+        proof = checked.get(role)
+        if not isinstance(proof, Checked):
+            return _refused(kind, f"The app has not checked the {role} file.", "not checked")
+        if proof.board is not held._read:
+            return _refused(kind, f"The {role} file was not checked against this board.",
+                            "not checked")
+    if any(isinstance(word, FromBoard) for word in write.argv):
+        # ``_argv`` words it, and here no file is copied for it first.
+        refusal = _argv(write, held.port, dict.fromkeys((*singles, *folders), ""))
+        return replace(refusal, reason=f"{_NOT_DONE[kind]} {refusal.reason}")
+
+    folder, staged = None, {}
+    paths: dict[str | Folder, str] = {}
+    if singles or folders:
+        folder = _closed_folder(held)
+        if folder is None:
+            return _refused(kind, _NO_FOLDER, "no folder")
+        places = [(role, folder.path, role) for role in sorted(singles)]
+        for number, each in enumerate(dict.fromkeys(folders), 1):
+            paths[each] = os.path.join(folder.path, f"files {number}")
+            os.mkdir(paths[each], 0o700)
+            places += [(role, paths[each], f"{role} in folder {number}") for role in each.roles]
+        for role, place, known_as in places:
+            file = checked[role].file
+            path = os.path.join(place, file.name)
+            try:
+                digest = _copy(file.path, path)
+            except OSError:
+                log.warning("the %s file of a write could not be copied", role, exc_info=True)
+                return _refused(kind, f"The app could not copy the {role} file for this write.",
+                                "not copied")
+            if digest != file.sha256:
+                return _refused(kind, f"The {role} file changed after it was checked.", "changed")
+            staged[known_as] = Staged(path, digest)
+            if place == folder.path:
+                paths[role] = path
+    command = _argv(write, held.port, paths)
+    if left := engine._left_on_the_port():
+        return _refused(kind, left, "port held")
+    mark = engine._writing()
+    if mark is None:
+        return _cancelled(kind)
+    return admission._admit(door=Door.TOOL, target=held.port, live=held._is_open, mark=mark,
+                            argv=command, files=staged, folder=folder), command
+
+
+def _copy(source: str, to: str) -> str:
+    """Copy *source* to the new file *to*, and give the digest of the bytes that were written."""
+    digest = hashlib.sha256()
+    with open(source, "rb") as file, open(to, "xb") as copy:
+        while piece := file.read(_MIB):
+            digest.update(piece)
+            copy.write(piece)
+    return digest.hexdigest()
+
+
+def _perform(held: Held, plan: Plan, admitted: Admitted, record: Backend, tell: Line) -> ToolEnd:
+    return toolrun.run_write(admitted, held.port, tell,
+                             **_run_as(record, plan.write.program.start))
+
+
+def _closed_folder(held: Held) -> Protection | None:
+    """A new folder that only this user can enter, for as long as *held* lasts. The app's own folder
+    is the second choice: a computer whose temporary folder cannot be closed can still flash."""
+    for place in (tempfile.gettempdir, app_paths.root):
+        try:
+            above = Path(place())
+            above.mkdir(mode=0o700, parents=True, exist_ok=True)
+            made = tempfile.mkdtemp(prefix=_FOLDER_NAME, dir=above)
+            held._at_the_end.callback(_remove, made)
+            folder = win_acl.secure_dir(made)
+            if _is_closed(folder):
+                return folder
+        except (OSError, app_paths.HomeUnknown, app_paths.RootRefused, app_paths.RootOutside):
+            log.warning("a folder for the files of a job could not be made", exc_info=True)
+    return None
+
+
+def _is_closed(folder: Protection) -> bool:
+    """As ``run_write`` will ask it of the folder it is handed."""
+    if os.name == "nt":
+        return folder.applied
+    found = os.lstat(folder.path)
+    return toolrun._closed_to_others(found.st_mode, found.st_uid, os.geteuid())
+
+
+def _remove(folder: str) -> None:
+    try:
+        shutil.rmtree(folder)
+    except OSError:
+        # A tool that was not seen gone may still read what lies in it.
+        log.warning("the folder %s of a job could not be removed, and is left",
+                    os.path.basename(folder), exc_info=True)

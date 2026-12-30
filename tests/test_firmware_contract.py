@@ -1,5 +1,6 @@
-"""Who under ``src`` names a way to write a board or a drive that asks for no pass, and who may
-make a pass or spend one (``src/core/admission.py``).
+"""Who under ``src`` names a way to write a board or a drive that asks for no pass, who may make a
+pass or spend one (``src/core/admission.py``), who may hold a port for a job, and what a backend
+may import.
 
 This catches accidental imports. For common names like ``enter`` and ``erase`` it follows
 imports and plain assignments such as ``core = flash_core`` in a module or function.
@@ -20,6 +21,11 @@ from typing import NamedTuple
 
 import pytest
 
+from src.core.admission import Admitted
+from src.core.firmware.fetch import KeptFile
+from src.core.firmware.images import Checked
+from src.core.firmware.pipeline import Held
+from src.core.firmware.request import Request
 from tests.test_every_tool_start_is_listed import (
     Reference,
     _dotted,
@@ -40,6 +46,7 @@ CYD = "src/core/cyd_detect.py"
 ENGINE = "src/core/flash_engine.py"
 LIFECYCLE = "src/ui/web/server_lifecycle.py"
 OS_CATALOG = "src/core/os_catalog.py"
+PIPELINE = "src/core/firmware/pipeline.py"
 PROCESS = "src/core/tool_process.py"
 QFLIPPER = "src/core/qflipper_tool.py"
 REALTEK = "src/core/backends/rtl8720_backend.py"
@@ -65,6 +72,8 @@ OLD_DOORS = {
         (ENGINE, "FlashEngine.detect_cyd"): 1,
         (ENGINE, "FlashEngine._restore_from_the_store"): 1,
         (ENGINE, "FlashEngine._erase_the_board"): 1,
+        # It puts the mark in a pass.
+        (PIPELINE, "_clear"): 1,
     },
     (PROCESS, "_write_mark"): {
         (ENGINE, "FlashEngine._writing"): 2,
@@ -123,10 +132,13 @@ NOT_LISTED_BY_NAME = CORE
 #: The functions that may make a pass and the doors that may spend one. Beside them, who may name
 #: what lies under a door: the raw drive writers, which leave it to their caller to look whether
 #: the drive is removable and no system disk, the key a mark is made with, and what each pass
-#: stands for. A place that is not in the source yet is no fault.
+#: stands for. And who may hold a port for a job. Each place names it, but for those of NOT_YET.
 MAY_NAME = {
     (ADMISSION, "_admit"): {
-        ("src/core/firmware/pipeline.py", "_clear"),
+        (PIPELINE, "_clear"),
+    },
+    (PIPELINE, "_hold"): {
+        (PIPELINE, "run"),
     },
     (ADMISSION, "enter"): {
         ("src/core/firmware/toolrun.py", "run_write"),
@@ -157,12 +169,35 @@ MAY_NAME = {
     },
 }
 
+#: The places of MAY_NAME that the source does not have yet.
+NOT_YET = frozenset({
+    ("src/core/firmware/backends/uf2.py", "copy"),
+    (SD_BACKEND, "write_drive"),
+})
+
 #: Of those, the names that other things go by too. They are looked for with their module.
-COMMON_NAMES = frozenset({(ADMISSION, "enter")})
+COMMON_NAMES = frozenset({(ADMISSION, "enter"), (PIPELINE, "_hold")})
 
 #: What ``admission.py`` imports beside the standard library. Every door imports it, so with
 #: anything else of the app in it an import could come round in a circle.
 ADMISSION_IMPORTS = Counter({"src.core.tool_process": 1})
+
+BACKENDS = "src/core/firmware/backends/"
+#: What a module of a backend may import beside the standard library: what says what a job needs,
+#: and nothing that starts a tool, makes a pass or holds a port. An import for the type checker
+#: alone runs nothing and is not asked about.
+BACKEND_IMPORTS = frozenset({
+    "src.core.firmware.backend",
+    "src.core.firmware.outcome",
+    "src.core.firmware.plan",
+    "src.core.firmware.schema",
+    "src.core.firmware_file",
+})
+#: The backends that take words and facts of their tool from the module of an old writer.
+IMPORTS_AN_OLD_WRITER = {
+    BACKENDS + "esptool.py": "src.core.flash_core",
+    BACKENDS + "qflipper.py": "src.core.qflipper_tool",
+}
 
 
 class Difference(NamedTuple):
@@ -341,14 +376,27 @@ def old_writers(source: str) -> tuple[str, ...]:
                 for parameter in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)))
 
 
-def app_imports(sources: Mapping[str, str], file: str) -> Counter[str]:
+def for_the_type_checker(tree: ast.AST) -> set[ast.AST]:
+    """The nodes of *tree* that stand under ``if TYPE_CHECKING:``."""
+    return {inside for node in ast.walk(tree)
+            if isinstance(node, ast.If) and _dotted(node.test) in (
+                "TYPE_CHECKING", "typing.TYPE_CHECKING")
+            for each in node.body for inside in ast.walk(each)}
+
+
+def app_imports(sources: Mapping[str, str], file: str, *,
+                leave_out: Callable[[ast.AST], set[ast.AST]] = lambda tree: set()) -> Counter[str]:
     """What *file* imports that is not of the standard library, anywhere in it, by module."""
     def is_module(name: str) -> bool:
         path = name.replace(".", "/")
         return f"{path}.py" in sources or f"{path}/__init__.py" in sources
 
     found: Counter[str] = Counter()
-    for node in ast.walk(_parsed(sources[file])):
+    tree = _parsed(sources[file])
+    left_out = leave_out(tree)
+    for node in ast.walk(tree):
+        if node in left_out:
+            continue
         if isinstance(node, ast.Import):
             modules = {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom):
@@ -394,15 +442,26 @@ def what_is_wrong(sources: Mapping[str, str]) -> list[Difference]:
 
     for (file, place), allowed in MAY_NAME.items():
         rare = (file, place) not in COMMON_NAMES
-        elsewhere = [ref for ref in naming(sources, file, place, rare=rare)
-                     if (ref.file, ref.place) not in allowed]
-        wrong += compared("MAY_NAME", place, counted(elsewhere), {})
+        found = counted(naming(sources, file, place, rare=rare))
+        elsewhere = {where: count for where, count in found.items() if where not in allowed}
+        gone = {where: 1 for where in allowed - NOT_YET if where not in found}
+        wrong += compared("MAY_NAME", place, elsewhere, gone)
 
     imports = app_imports(sources, ADMISSION)
     wrong += [Difference("ADMISSION_IMPORTS", ADMISSION, ("its imports",), module,
                          imports[module], ADMISSION_IMPORTS[module])
               for module in sorted({*imports, *ADMISSION_IMPORTS})
               if imports[module] != ADMISSION_IMPORTS[module]]
+
+    for file in sorted(file for file in sources if file.startswith(BACKENDS)):
+        # The package lists its own modules, and each of them is held to this.
+        wrong += [Difference("BACKEND_IMPORTS", file, ("its imports",), module, count, 0)
+                  for module, count in sorted(app_imports(
+                      sources, file, leave_out=for_the_type_checker).items())
+                  if module not in BACKEND_IMPORTS
+                  and module != IMPORTS_AN_OLD_WRITER.get(file)
+                  and not (file == BACKENDS + "__init__.py"
+                           and module.startswith("src.core.firmware.backends."))]
     return wrong
 
 
@@ -446,8 +505,8 @@ def without(file: str, place: str) -> Change:
 
 
 NEW = "src/core/a_new_module.py"
-PIPELINE = "src/core/firmware/pipeline.py"
 TOOLRUN = "src/core/firmware/toolrun.py"
+HACKRF = BACKENDS + "hackrf.py"
 THE_WRITE_IN_TAILS = (
     "    rc = sd.write_image(img_path, target, on_line, on_progress, confirmed=True)\n")
 
@@ -578,6 +637,28 @@ FAILS = {
                          "    return DriveTarget\n"),
         [("ADMISSION_IMPORTS", ADMISSION, ("its imports",), "src.core.backends.sd_backend",
           1, 0)]),
+    "the maker of a pass gone": (
+        put(PIPELINE, "return admission._admit(", "return admitted("),
+        [("MAY_NAME", PIPELINE, ("_clear",), "_admit", 0, 1)]),
+    "a port held for a job elsewhere": (
+        added(NEW, "from src.core.firmware import pipeline\n"
+                   "def go(*asked):\n    return pipeline._hold(*asked)\n"),
+        [("MAY_NAME", NEW, ("go",), "_hold", 1, 0)]),
+    "a port held in another function of the pipeline": (
+        added(PIPELINE, "def go(*asked):\n    return _hold(*asked)\n"),
+        [("MAY_NAME", PIPELINE, ("go",), "_hold", 1, 0)]),
+    "a backend that imports the runner": (
+        added(HACKRF, "from src.core import tool_process\n"),
+        [("BACKEND_IMPORTS", HACKRF, ("its imports",), "src.core.tool_process", 1, 0)]),
+    "a backend that imports what makes a pass": (
+        added(HACKRF, "def go():\n    from src.core.admission import Door\n    return Door\n"),
+        [("BACKEND_IMPORTS", HACKRF, ("its imports",), "src.core.admission", 1, 0)]),
+    "a backend that imports the engine": (
+        added(HACKRF, "import src.core.flash_engine\n"),
+        [("BACKEND_IMPORTS", HACKRF, ("its imports",), "src.core.flash_engine", 1, 0)]),
+    "a backend that imports the old writer of another": (
+        added(HACKRF, "from src.core import flash_core\n"),
+        [("BACKEND_IMPORTS", HACKRF, ("its imports",), "src.core.flash_core", 1, 0)]),
 }
 
 
@@ -681,9 +762,12 @@ def test_a_listed_function_called_by_another_name_is_found(sources, source, wron
 HOLDS = {
     "a class of flash_core.py cut out": without(CORE, "FirmwareProfile"),
     "a function of flash_core.py cut out": without(CORE, "flash_suicide"),
-    "the pipeline makes a pass": added(
-        PIPELINE, "from src.core import admission\n"
-                  "def _clear(**write):\n    return admission._admit(**write)\n"),
+    "a backend that gains a plan": added(
+        HACKRF, "from src.core.firmware.backend import Asked, Planned\n"
+                "from src.core.firmware.plan import Expect, File, FileRef, RunTool\n"),
+    "a backend that names a type of the runner for the type checker": added(
+        HACKRF, "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n"
+                "    from src.core.firmware.toolrun import Ended\n"),
     "the tool door spends one": added(
         TOOLRUN, "from src.core.admission import Door, enter\n"
                  "def run_write(given, port):\n    return enter(given, Door.TOOL, port)\n"),
@@ -723,6 +807,15 @@ HOLDS = {
 @pytest.mark.parametrize("change", HOLDS.values(), ids=HOLDS)
 def test_a_change_the_lists_allow_passes(sources, change):
     assert what_is_wrong({**sources, **change(sources)}) == []
+
+
+@pytest.mark.parametrize("proof", [Held, Admitted, Checked, KeptFile, Request],
+                         ids=lambda proof: proof.__name__)
+def test_what_proves_a_step_is_made_by_that_step_alone(proof):
+    with pytest.raises(TypeError):
+        proof()
+    with pytest.raises(TypeError):
+        proof(*range(9))
 
 
 @pytest.mark.parametrize("parameters, found", [
