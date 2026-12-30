@@ -16,7 +16,7 @@ from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
 from src.core.drive.board_feed import BoardsUnavailable, session_ports
 from src.core.drive.recorder import DriveRecorder, IgnoreList
-from src.core.drive.service import StartKept, StartStopped, StartUncertain, saved_boards
+from src.core.drive.service import StaleStop, StartKept, StartStopped, StartUncertain, saved_boards
 from src.core.field import drive_sources
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.field.drive import DriveWarning
@@ -46,6 +46,8 @@ def _respond(view):
         except StartUncertain as error:
             return {"error": error.said}, 503
         except StartStopped as error:
+            return {"error": error.said}, 409
+        except StaleStop as error:
             return {"error": error.said}, 409
         except ValueError:
             return {"error": "Invalid drive request or session data."}, 400
@@ -328,13 +330,13 @@ def register(app, ctx):
             return {"error": "Confirm discard before stopping without saving."}, 400
         if not locked and not may_upload():
             upload_admission = NOT_SENT
+        if locked:
+            saved = _end_and_keep(id)
+            keep = True
+        else:
+            saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
+                                          upload_admission=upload_admission)
         with session_lifecycle_lock:
-            if locked:
-                saved = _end_and_keep(id)
-                keep = True
-            else:
-                saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
-                                              upload_admission=upload_admission)
             data = saved.to_json()
             if keep and session_ports(saved):
                 data["boards"] = saved_boards(service("drive_store"), saved)

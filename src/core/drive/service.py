@@ -73,6 +73,11 @@ class StartStopped(ValueError):
         self.said = said
 
 
+class StaleStop(ValueError):
+    said = ("This drive was resumed after your request. It is still recording. "
+            "Nothing was stopped or deleted.")
+
+
 OVERTAKEN = safety.STOPPED_FIRST.format("Drive")
 CUT_SHORT = ("STOP ALL was pressed while this Drive was starting. The inputs it had started were "
              "stopped.")
@@ -668,14 +673,17 @@ class DriveService:
 
     def stop(self, id: str, *, keep: bool, confirm_discard=False, upload_admission=None) -> DriveSession:
         # STOP ALL and Resume can replace the drive without changing its session id.
-        drive = self._active
+        requested = self._active
         if upload_admission is None:
             uploads = self._uploads
             queue = uploads.queue if uploads is not None else None
             upload_admission = (queue, queue.admit() if queue is not None else 0)
         with self._lock:
-            if drive is None or drive is not self._active or drive.recorder.session.id != id:
+            drive = self._active
+            if drive is None or drive.recorder.session.id != id:
                 raise ValueError("No matching drive is running.")
+            if drive is not requested:
+                raise StaleStop("No matching drive is running.")
             if not boolean(keep) and confirm_discard is not True:
                 raise ValueError("Confirm discard before stopping without saving.")
             asked_at = self._uploads.admit(upload_admission)
