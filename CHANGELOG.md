@@ -281,6 +281,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Pi, OS and Tails downloads check the address that is actually requested, so a redirect cannot pass the host check and connect somewhere else. Pi image listings check each redirect too.
 - A LxveOS arm line carrying a stray answer field no longer raises an error or fills the log.
 - In local-only mode, operators can use Tools > Settings > Updates > Check now for the same confirmed release check as the Updates page.
+- Flashing takes the exact file a build names out of a release archive. It stops when that file is missing or when the archive holds two files of the same name, in capital or small letters, and no longer uses one from another chip's folder.
 
 ### Removed
 
