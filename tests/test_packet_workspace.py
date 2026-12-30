@@ -15,7 +15,6 @@ from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 from src.core.observe.store import ObservationStore
 
-
 SOURCE = SourceRef("import", "test", via="", hops=None, air=False)
 
 
