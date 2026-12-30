@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import importlib
 import os
+import re
 import subprocess
 import sys
 import warnings
@@ -170,13 +171,24 @@ def is_taken_at_the_second_try(lock, lock_path):
         assert held is not False
 
 
+def is_repaired(lock_path, saved):
+    """Full control for this account and the system and nothing else, on the folder, for what is
+    made in it, and on the lock file that was there before."""
+    accounts = (win_acl._current_user_sid(), "S-1-5-18")
+    for path, flags in ((lock_path.parent, "OICI"), (lock_path, "ID")):
+        rules = win_rights.access_list(path, saved)
+        entries = re.findall(r"\(([^;]*);([^;]*);([^;]*);[^;]*;[^;]*;([^;)]*)", rules)
+        assert sorted((*entry, win_rights.full_sid(who)) for *entry, who in entries) == sorted(
+            ("A", flags, "FA", who) for who in accounts), rules
+        # Not protected, the folder would take on what the one above it allows.
+        assert ("D:P" in rules) == (path == lock_path.parent), rules
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
 @pytest.mark.parametrize("lock", [advisory_lock, required_lock])
 def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(
         tmp_path, only_to_be_read, lock):
-    def rules():
-        return win_rights.access_list(only_to_be_read, tmp_path / "rules.txt")
-
+    saved = tmp_path / "rules.txt"
     restore_was_on = win_rights.privilege_is_on(win_rights.RESTORE)
     with win_rights.privilege(win_rights.RESTORE, on=False):
         try:
@@ -186,17 +198,18 @@ def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(
         else:
             # Some administrator accounts are let in all the same. The lock is then theirs at
             # once, and the folder is still to be repaired.
-            warnings.warn(f"the lock file opened for writing, {restore_was_on=}: {rules()}",
+            rules = win_rights.access_list(only_to_be_read, saved)
+            warnings.warn(f"the lock file opened for writing, {restore_was_on=}: {rules}",
                           stacklevel=1)
             with lock(only_to_be_read) as held:
                 assert held is not False
-    assert win_rights.allowed(rules()) == {win_acl._current_user_sid(), "S-1-5-18"}
+    is_repaired(only_to_be_read, saved)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows tells a hold from a permission")
 @pytest.mark.parametrize("lock", [advisory_lock, required_lock])
 def test_a_refusal_to_write_gets_the_folder_repaired_whatever_the_account(
-        only_to_be_read, monkeypatch, lock):
+        tmp_path, only_to_be_read, monkeypatch, lock):
     """No folder permission keeps every account out, so Windows' refusal is played here."""
     import _winapi
 
@@ -222,6 +235,7 @@ def test_a_refusal_to_write_gets_the_folder_repaired_whatever_the_account(
     monkeypatch.setattr(file_lock, "secure_dir", secured)
     is_taken_at_the_second_try(lock, only_to_be_read)
     assert set(repaired) == {only_to_be_read.parent}
+    is_repaired(only_to_be_read, tmp_path / "rules.txt")
 
 
 def test_a_lock_that_could_not_secure_its_folder_is_given_back(lock_path, monkeypatch):
