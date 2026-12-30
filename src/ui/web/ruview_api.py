@@ -292,7 +292,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             old_url, old_token = saved(view)
             if token and set(token) <= _MASK:
                 token = old_token if url == old_url else ""
-            if len(token) > MAX_TOKEN or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
+            if len(token) > MAX_TOKEN or any(not 0x20 <= ord(ch) <= 0x7E for ch in token):
                 return jsonify({"error": "That does not look like a RuView token."}), 400
             entries, active = profiles(view)
             chosen = name.strip() if isinstance(name, str) else active
