@@ -125,7 +125,7 @@ class FlockYouProtocol(BaseProtocol):
             channel=channel_of(_to_int(obj.get("channel"))),
             oui=_bounded(str(obj.get("oui") or "").strip(), 32),
             method=_bounded(str(obj.get("detection_method") or "").strip(), 64),
-            frequency="" if frequency is None else _bounded(str(frequency), 32),
+            frequency=_bounded(str(frequency), 32) if frequency else "",
         )
 
     # The detector is passive.

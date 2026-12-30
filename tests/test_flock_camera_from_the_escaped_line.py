@@ -10,6 +10,7 @@ import re
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flock import FlockSession, cameras_geojson_to_csv
+from src.core.target_ingest import TargetIngestor
 from src.protocols.events import AlprSeen, LineKind, Mac, TextLine
 from src.protocols.flock_you import FlockYouProtocol
 
@@ -205,6 +206,16 @@ def _ble_hit(name: str, mac: str = MAC) -> tuple[str, str]:
         f'"device_name":"{_json_escape(name)}","rssi":-70,"channel":255,"frequency":0,'
         '"ssid":""}\n')
     return human, json_line
+
+
+def test_a_bluetooth_camera_with_zero_frequency_has_no_frequency_detail():
+    _, line = _ble_hit("tag")
+    event = FlockYouProtocol().parse_line(line.strip())
+    assert isinstance(event, AlprSeen)
+    target = TargetIngestor._event_to_target(event, "test-port")
+    assert target is not None and target.extra["detection_method"] == "ble_mfg"
+    assert "frequency" not in target.extra
+    assert event.frequency == ""
 
 
 # dualPrintf formats into 384 bytes: 383 characters and a NUL.
