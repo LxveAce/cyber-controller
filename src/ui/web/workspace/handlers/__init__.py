@@ -16,4 +16,5 @@ DECLARED = (
     "local_guide",
     "history_records",
     "incidents",
+    "sensing",
 )

@@ -59,7 +59,7 @@ test("retired commands have no script references or descriptors", () => {
   }
   assert.deepEqual(found, []);
   const items = require("./declared_items.json").commands;
-  assert.equal(items.length, 471);
+  assert.equal(items.length, 485);
   assert.deepEqual(items.filter(item => removed.has(item.id)), []);
 });
 

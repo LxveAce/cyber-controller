@@ -1,22 +1,11 @@
 (function (root, factory) {
     "use strict";
     if (typeof module === "object" && module.exports) {
-        module.exports = factory(require("../../kit/registry.js"), require("../../kit/grid.js"),
+        module.exports = factory(require("../../kit/grid.js"),
             require("../../kit/query.js"));
-    } else root.CCSensing = factory(root.CCCommandRegistry, root.CCGrid, root.CCQuery);
-})(globalThis, function (commands, grids, query) {
+    } else root.CCSensing = factory(root.CCGrid, root.CCQuery);
+})(globalThis, function (grids, query) {
     "use strict";
-
-    const names = ["view", "use", "save", "operations", "catalog", "begin", "finish",
-        "check", "ending", "start", "stop", "list", "history"];
-    const id = name => "sensing." + name;
-    function createRegistry({ slug, ...manifest }) {
-        if (slug !== "sensing") throw Error("Invalid sensing slug");
-        return commands.createRegistry({ ...manifest, revision: "sensing-preview-1", disabled: {} }, {
-            pages: [slug], contexts: [slug], roles: ["viewer", "operator"],
-            capabilities: ["fixture"], handlers: names.map(id)
-        });
-    }
 
     const rows = value => Array.isArray(value) ? value.filter(v => v && typeof v === "object") : [];
     const text = value => typeof value === "string" && value.trim() ? value : "Unknown";
@@ -56,9 +45,9 @@
         const fresh = nodes.filter(n => n.fresh).length;
         const occupied = nodes.filter(n => n.occupied).length;
         const s = data.summary;
-        if (!fresh) return unknown("All readings are stale.", accepted);
         if (s?.total !== nodes.length || s.fresh !== fresh || s.occupied !== occupied ||
-            s.any_occupied !== (occupied > 0)) return unknown("Summary does not match the readings.", accepted);
+            s.any_occupied !== (occupied > 0)) return unknown("Summary does not match the readings.");
+        if (!fresh) return unknown("All readings are stale.", accepted);
         const message = fresh + " of " + nodes.length + " fresh · " + occupied + " reporting presence";
         if (!occupied && fresh < nodes.length) return unknown(message + " · Other readings are stale.", accepted);
         return { result: occupied ? "Occupied" : "Clear", message, accepted };
@@ -66,18 +55,76 @@
 
     function proposal(input, exact, suffix, list, history) {
         const base = input.trim();
-        const name = exact ? base : base + "_" + suffix;
-        if (!exact && base && !/^[0-9a-f]{6}$/.test(suffix)) return { reason: "Choose New ending." };
+        const automatic = !exact && suffix == null;
+        const name = exact || automatic ? base : base + "_" + suffix;
+        if (!exact && !automatic && base && !/^[0-9a-f]{6}$/.test(suffix)) return { reason: "Choose New ending." };
         if (!/^[a-z0-9][a-z0-9._-]*$/i.test(base) || /^(start|stop|list)$/i.test(base) ||
-            name.length > 64) return { reason: "Choose a valid, non-reserved name." };
+            name.length > 64 || !exact && base.length > 57) return { reason: "Choose a valid, non-reserved name." };
+        if (!history) return { name, reason: "Refresh local history before starting." };
+        if (!history.remaining) return { name, reason: "Local recording history is full." };
+        if (automatic) return { name: base + " + automatic ending" };
         if (!Array.isArray(list?.recordings) || list.problem || list.left_out ||
             list.recordings.some(r => typeof r?.id !== "string")) {
             return { name, reason: "Refresh the complete recording list before starting." };
         }
         if (list.recordings.some(r => r.id === name)) return { name, reason: "Name already in use." };
-        if (!history) return { name, reason: "Refresh local history before starting." };
-        if (!history.remaining) return { name, reason: "Local recording history is full." };
         return { name };
+    }
+
+    // The native snapshot has at most 256 nodes. Filter that exact snapshot, so the
+    // verdict always describes the same room, even while the grid shows a subset.
+    function nodePage(nodes, { expression, sort, cursor, limit, revision, requestRevision }) {
+        const answer = { revision, requestRevision, total: nodes.length };
+        let subset = nodes.slice(), rest = expression.trim(), depth = 0;
+        const clause = /^(\w+)\s*==\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i;
+        const invalid = { ...answer, valid: false, diagnostic: { start: 0, end: expression.length } };
+        while (rest) {
+            if (rest.startsWith("(")) {
+                rest = rest.slice(1).trimStart();
+                depth++;
+                continue;
+            }
+            const match = rest.match(clause);
+            if (!match) return invalid;
+            const column = fields.find(f => f.id === match[1]);
+            let value;
+            try { value = JSON.parse(match[2]); } catch { return invalid; }
+            if (!column || typeof value !== column.type) return invalid;
+            subset = subset.filter(row => row[column.id] === value);
+            rest = rest.slice(match[0].length).trimStart();
+            while (rest.startsWith(")") && depth) {
+                rest = rest.slice(1).trimStart();
+                depth--;
+            }
+            if (rest && !/^and\s+\S/.test(rest)) return invalid;
+            rest = rest.replace(/^and\s+/, "");
+        }
+        if (depth) return invalid;
+        if (sort.length) {
+            const { id, direction } = sort[0];
+            const sign = direction === "asc" ? 1 : -1;
+            subset.sort((a, b) => a[id] === b[id] ? 0 : a[id] == null ? 1 : b[id] == null ? -1 :
+                a[id] < b[id] ? -sign : sign);
+        }
+        const start = Number(cursor);
+        return { ...answer, valid: true, matched: subset.length, page: subset.slice(start, start + limit),
+            nextCursor: start + limit < subset.length ? String(start + limit) : null };
+    }
+
+    function sourceLabel(server, elapsed) {
+        if (!server?.configured) return server ? "No server configured" : "Server unknown";
+        if (!server.reachable) return "Server unreachable";
+        const { latest, status } = server;
+        if (elapsed >= 10000 || latest?.state === "stale" || status?.source_state === "stale" ||
+            (latest?.age_ms ?? 0) + elapsed >= 10000 || (status?.last_frame_age_ms ?? 0) + elapsed >= 10000)
+            return "Stale";
+        if (status?.waiting_for_frames || status?.source_state === "disconnected" ||
+            latest?.state === "no_data") return "Waiting for frames";
+        if (status?.source_state === "synthetic") return "Simulation";
+        if (status?.source_state === "live_unverified") return "Unverified source";
+        if (status?.source_state === "live_verified" && latest?.state === "fresh" &&
+            Number.isFinite(latest.age_ms) && latest.age_ms >= 0) return "Live";
+        return "Unknown source";
     }
 
     function mount(host, options) {
@@ -86,7 +133,9 @@
         const page = add(host, "section", "", "sensing");
         page.dataset.workspace = "";
         page.setAttribute("aria-label", "Sensing");
-        let context = options, grid, previous, review, active = "Sense", destroyed = false;
+        let context = options, active = "Sense", destroyed = false, generation = 0, grid;
+        let timer, ageTimer, refresh;
+        page.setAttribute("role", "region");
 
         function add(parent, tag, content = "", cls = "") {
             const element = doc.createElement(tag);
@@ -134,37 +183,31 @@
             return input;
         }
 
-        function render(snapshotKeys) {
-            const { registry, revision, fixture, role, host: hostName } = context;
-            const access = { role, documentId, revision, host: hostName, context: "sensing",
-                capabilities: { fixture: fixture?.synthetic === true } };
-            const reason = name => registry.reason(id(name), access);
-            const valid = () => !destroyed && context.revision === revision;
-            page.dataset.theme = context.theme || doc.body.dataset.theme || "dark";
-            page.dataset.density = context.density || doc.body.dataset.density || "default";
-            if (!access.capabilities.fixture || reason("view")) {
-                previous = null;
-                add(page, "p", access.capabilities.fixture ? "Sensing access denied." :
-                    "Sensing unavailable. Open a synthetic fixture.", "ws-warning").role = "alert";
+        function build() {
+            const operator = context.role === "operator";
+            if (!operator && context.role !== "viewer") {
+                add(page, "p", "Sensing access denied.", "ws-warning").role = "alert";
                 return;
             }
-            const { sensing, ruview, quality, post, replies = {} } = fixture;
-            const reading = room(sensing);
-            const available = ruview?.configured === true && ruview.reachable === true;
-            const server = available ? ruview : {};
-            const connection = available ? "Available in fixture" :
-                ruview?.configured === false ? "No server configured" : "Provider unavailable";
-            const unavailable = available ? "" : connection + ". Check the server profile.";
-            const operator = !reason("save");
+            let server, selection, config, capture, list, history, lastNative, lastRead;
+            let readingBusy = false, nativeBusy = false, configBusy = false;
+            let historical = false, nativeCurrent = false;
+            let edit = 0, writing = false, stopping = false, recorderVersion = 0;
+            const tickets = new Map();
+            const bodyOf = name => pages.get(name).body;
             const title = add(page, "div", "", "sense-title");
-            add(title, "strong", "Synthetic fixture", "ws-warning");
-            add(title, "span", "Offline replay · No live measurements or server changes");
+            const mounted = () => !destroyed && page.contains(title);
+            const verdict = add(title, "strong", "Room · Unknown");
+            const profileName = add(title, "span", operator ? "Reading profile…" : "Viewer");
+            const source = add(title, "span", "Server unknown");
             const tabs = add(page, "div", "", "sense-tabs");
             tabs.role = "tablist";
             tabs.setAttribute("aria-label", "Sensing views");
             const pages = new Map();
             function select(name, focus) {
                 active = name;
+                if (name === "Recordings" && selection) refreshLists();
+                if (name === "Calibration" && selection) checkCalibration();
                 for (const [label, { tab, body }] of pages) {
                     tab.setAttribute("aria-selected", label === name);
                     tab.tabIndex = label === name ? 0 : -1;
@@ -184,7 +227,7 @@
                 tab.setAttribute("aria-controls", body.id);
                 pages.set(name, { tab, body });
             }
-            select(active);
+
             tabs.onkeydown = event => {
                 const labels = [...pages.keys()];
                 const at = labels.indexOf(active);
@@ -195,124 +238,105 @@
                     select(labels.at(next), true);
                 }
             };
-            function action(parent, name, request, apply, consequence) {
-                const descriptor = registry.commands.find(c => c.id === id(name));
-                const label = descriptor?.label || name;
-                const risk = descriptor?.dangerClass.join(" + ");
-                const item = button(parent, label + (risk === "READ" ? "" : " · " + risk), () => {
-                    if (!valid() || item.disabled || review?.open) return;
-                    const event = { id: id(name), request: request(), documentId, revision,
-                        registryRevision: registry.revision };
-                    const resolve = () => registry.resolve(event, access);
-                    const command = resolve();
-                    if (command.handler !== event.id || command.page !== "sensing") return;
-                    if (command.confirmation === "none") return apply(event.request);
-                    const dialog = add(page, "dialog");
-                    review = dialog;
-                    dialog.setAttribute("aria-label", label);
-                    add(dialog, "h3", label + " · " + risk);
-                    add(dialog, "p", "Synthetic fixture · Revision " + revision);
-                    add(dialog, "p", consequence);
-                    add(dialog, "code", JSON.stringify(event.request));
-                    const controls = add(dialog, "div", "", "sense-row");
-                    const cancel = button(controls, "Cancel", () => dialog.close());
-                    cancel.autofocus = true;
-                    button(controls, label, () => {
-                        const unchanged = valid() && !item.disabled && dialog.open &&
-                            JSON.stringify(request()) === JSON.stringify(event.request);
-                        dialog.close();
-                        if (unchanged && resolve() === command) apply(event.request);
-                    });
-                    button(controls, "STOP ALL", () => {
-                        dialog.close();
-                        options.stopAll();
-                    }).className = "emergency";
-                    dialog.onclose = () => {
-                        dialog.remove();
-                        if (review === dialog) review = null;
-                        if (valid() && !review) item.focus();
-                    };
-                    dialog.showModal();
-                });
-                disable(item, reason(name));
-                return item;
+
+            async function send(name, request, receive) {
+                const epoch = generation;
+                const ticket = Symbol();
+                tickets.set(name, ticket);
+                const reply = await context.attempt("sensing." + name, request);
+                if (destroyed || epoch !== generation || tickets.get(name) !== ticket) return;
+                const data = reply?.state === "done" ? reply.result : null;
+                if (data?.selection && selection && data.selection !== selection &&
+                    !["config", "reading"].includes(name)) {
+                    refresh();
+                    return;
+                }
+                receive(data, reply?.reason || (reply?.state === "unknown" ?
+                    "Outcome unknown. Check the server before trying again." : "Cancelled."), reply?.state);
             }
 
-            function nativeReadings(sense) {
-                const top = panel(sense, "Wi-Fi Sense · presence & motion");
-                const summary = add(top, "div", "", "sense-row");
-                summary.role = "status";
-                add(summary, "strong", "Room · " + reading.result, reading.result === "Unknown" ? "ws-warning" : "");
-                add(summary, "span", reading.message);
-                add(summary, "span", "RuView · " + connection, available ? "ws-secondary" : "ws-warning");
-                add(top, "p", "Native CSI reports presence and motion only. A sensed person is never a scan target.", "ws-secondary");
-                const snapshot = panel(sense, "Last accepted native CSI snapshot");
-                const historical = !reading.accepted.length;
-                if (!historical) previous = { rows: reading.accepted, checked: time(fixture.checked_at) };
-                if (previous) {
-                    const tools = add(snapshot, "div", "", "sense-row");
-                    add(tools, "span", (historical ? "Historical · " : "") + "Checked " + previous.checked,
-                        historical ? "ws-warning" : "ws-secondary");
-                    const filter = field(tools, "Filter", "search");
-                    const apply = () => grid.load({ expression: filter.value });
-                    button(tools, "Apply", apply);
-                    button(tools, "Clear", () => { filter.value = ""; apply(); });
-                    filter.onkeydown = e => {
-                        if (e.key === "Enter") apply();
-                        if (e.key === "Escape") {
-                            e.preventDefault();
-                            filter.value = grid.state().expression;
-                        }
-                    };
-                    const accepted = previous.rows;
-                    grid = grids.mount(add(snapshot, "div", "", "sense-grid"), {
-                        documentId, revision, fields, label: "Accepted readings", table: "sensing.nodes",
-                        schemaVersion: 1, rowKey: "node_id", density: page.dataset.density, keys: snapshotKeys,
-                        post: (path, request) => post(path, request, accepted),
-                        emit(event) {
-                            if (!valid()) return;
-                            if (["filterByValue", "addToFilter"].includes(event.type)) {
-                                filter.value = query.addToFilter(event.type === "addToFilter" ? grid.state().expression : "",
-                                    fields.find(f => f.id === event.id), event.value);
-                                apply();
-                            }
-                            onEvent(event);
-                        }
-                    });
-                } else add(snapshot, "p", "Waiting for an accepted reading.");
-                const lower = add(sense, "div", "", "sense-columns");
-                const rejected = panel(lower, "Rejected readings");
-                const rejects = rows(sensing?.not_taken);
-                add(rejected, "p", "Latest rejection per port, newest first · Older entries omitted: " +
-                    number(sensing?.not_taken_dropped), "ws-secondary");
-                if (!rejects.length) add(rejected, "p", Array.isArray(sensing?.not_taken) ? "No rejections." : "Unknown");
-                for (const r of rejects) {
-                    const line = add(rejected, "div", "", "sense-row");
+            const sense = bodyOf("Sense");
+            const top = panel(sense, "Wi-Fi Sense · presence and motion");
+            const roomNote = status(top);
+            button(top, "Refresh readings", () => refresh());
+            add(top, "p", "Native CSI reports presence and motion only. A sensed person is never a scan target.");
+            const snapshot = panel(sense, "Last accepted native CSI snapshot");
+            const tools = add(snapshot, "div", "", "sense-row");
+            const checked = add(tools, "span");
+            const filter = field(tools, "Filter", "search");
+            filter.placeholder = 'node_id == "West"';
+            filter.maxLength = 1024;
+            const apply = () => grid.load({ expression: filter.value });
+            button(tools, "Apply", apply);
+            button(tools, "Clear", () => { filter.value = ""; apply(); });
+            filter.onkeydown = event => {
+                if (event.key === "Enter") apply();
+                if (event.key === "Escape") {
+                    event.preventDefault();
+                    filter.value = grid.state().expression;
+                }
+            };
+            let accepted = [];
+            grid = grids.mount(add(snapshot, "div", "", "sense-grid"), {
+                documentId, revision: context.revision, fields, label: "Accepted readings",
+                table: "sensing.nodes", schemaVersion: 1, rowKey: "node_id", density: context.density,
+                post: (_, request) => nodePage(accepted, request),
+                emit(event) {
+                    if (["filterByValue", "addToFilter"].includes(event.type)) {
+                        filter.value = query.addToFilter(event.type === "addToFilter" ?
+                            grid.state().expression : "", fields.find(f => f.id === event.id), event.value);
+                        apply();
+                    } else onEvent(event);
+                }
+            });
+            const lower = add(sense, "div", "", "sense-columns");
+            const rejected = panel(lower, "Rejected readings");
+            const rejectedRows = add(rejected, "div");
+            const quality = panel(lower, "RuView signal quality");
+            const signal = status(quality);
+            add(quality, "p", "Check the frame gap before using a reading. RuView estimates do not change the room verdict.");
+
+            function native(data, error) {
+                const reading = room(data);
+                verdict.textContent = "Room · " + reading.result;
+                roomNote.textContent = data ? reading.message : error;
+                nativeCurrent = reading.accepted.length > 0;
+                if (nativeCurrent) {
+                    const changed = JSON.stringify(accepted) !== JSON.stringify(reading.accepted);
+                    accepted = reading.accepted;
+                    lastNative = Date.now();
+                    checked.textContent = "Checked " + time(lastNative / 1000);
+                    if (changed) grid.load({ revision: context.revision });
+                } else if (lastNative != null) {
+                    checked.textContent = "Historical · " + time(lastNative / 1000);
+                }
+                if (!data?.supported) return;
+                rejectedRows.replaceChildren();
+                add(rejectedRows, "p", "Older entries omitted: " + number(data.not_taken_dropped));
+                if (!data.not_taken.length) add(rejectedRows, "p", "No rejections.");
+                for (const r of data.not_taken) {
+                    const line = add(rejectedRows, "div", "", "sense-row");
                     add(line, "strong", text(r.port), "ws-warning");
                     add(line, "span", text(r.words));
                     add(line, "span", time(r.said_at), "ws-secondary");
                 }
-                const cadence = panel(lower, "Recorded signal quality");
-                add(cadence, "p", "Session time in seconds · Gaps interrupt the trend.", "ws-secondary");
-                if (!rows(quality).length) add(cadence, "p", "Unknown");
-                for (const w of rows(quality)) {
-                    const line = add(cadence, "div", "", "sense-row");
-                    add(line, "span", text(w.session) + " / " + text(w.source) + " · " + text(w.channel));
-                    add(line, "span", number(w.start_s) + "–" + number(w.end_s) + " s", "ws-data");
-                    add(line, "strong", text(w.state), w.state === "fresh" ? "" : "ws-warning");
-                    add(line, "span", number(w.reading?.value, " " + text(w.unit)), "ws-data");
-                    add(line, "span", "Trend " + number(w.trend), "ws-secondary");
-                }
             }
 
-            function providerReadings(provider) {
-                const source = panel(provider, "Source");
-                const sourceState = new Map([["synthetic", "Simulation"], ["stale", "Stale"],
-                    ["disconnected", "Waiting for frames"], ["live_verified", "Recorded · verified source"],
-                    ["live_unverified", "Recorded · unverified source"]]).get(server.status?.source_state);
-                status(source, connection + " · " + (sourceState || "Unknown") + " · Checked " + time(server.read_at));
-                if (ruview?.problem?.message) add(source, "p", text(ruview.problem.message), "ws-warning");
-                const report = add(provider, "div", "", "sense-columns");
+            const provider = bodyOf("RuView");
+            const timing = status(provider);
+            const problem = status(provider);
+            const readings = add(provider, "div");
+            function providerReadings() {
+                if (!server.reachable && server.configured) {
+                    historical = readings.childElementCount > 0;
+                    return;
+                }
+                historical = false;
+                const open = [...readings.querySelectorAll("details")].map(row => row.open);
+                const focus = [...readings.querySelectorAll("summary")].indexOf(doc.activeElement);
+                readings.replaceChildren();
+                if (!server?.reachable) return;
+                const report = add(readings, "div", "", "sense-columns");
                 const latest = panel(report, "Latest reading");
                 const r = server.latest;
                 if (r?.state === "fresh") {
@@ -320,7 +344,9 @@
                         Confidence: number(r.confidence), "Mean signal": number(r.mean_rssi, " dBm"),
                         Posture: text(r.posture), "Signal quality": number(r.signal_quality_score),
                         "Quality verdict": text(r.quality_verdict), Nodes: number(r.node_count),
-                        Age: number(r.age_ms, " ms") });
+                        "Age at read": number(r.age_ms, " ms"), Tick: number(r.tick),
+                        Variance: number(r.variance), "Motion power": number(r.motion_band_power),
+                        "Breathing power": number(r.breathing_band_power), "Dominant frequency": number(r.dominant_freq_hz, " Hz") });
                 } else add(latest, "p", r?.state === "stale" ? "Stale · " + number(r.age_ms, " ms") :
                     r?.state === "no_data" ? "Waiting for a reading." : "Unknown", "ws-warning");
                 const nodes = panel(report, "Nodes");
@@ -328,12 +354,13 @@
                 for (const n of rows(server.nodes)) {
                     facts(nodes, { Node: number(n.node_id), Status: text(n.status),
                         "Last frame": number(n.last_seen_ms, " ms ago"), Signal: number(n.rssi_dbm, " dBm"),
+                        CSI: text(n.csi_status), "Last CSI": number(n.csi_last_seen_ms, " ms ago"),
                         Motion: text(n.motion_level), People: n.person_count_valid === false ? "Unknown" : number(n.person_count),
                         "Position configured": flag(n.position_configured) });
                 }
                 const vitals = panel(report, "Vital signs");
                 const v = server.vitals;
-                add(vitals, "p", "Synthetic estimates only. Do not use for medical decisions.", "ws-secondary");
+                add(vitals, "p", "Estimates only. Do not use for diagnosis or medical decisions.", "ws-secondary");
                 if (v?.withheld) add(vitals, "p", "Withheld for privacy.");
                 else if (v?.authority === "abstained") add(vitals, "p", "Withheld · " + text(v.abstention_reason));
                 else if (v) facts(vitals, { Breathing: number(v.breathing_rate_bpm, " / min"),
@@ -358,78 +385,114 @@
                     "Best epoch": number(t?.best_epoch), Data: text(t?.data_source), Degraded: flag(t?.degraded),
                     "Adaptive model loaded": flag(a?.loaded), Version: number(a?.version),
                     Frames: number(a?.trained_frames), Accuracy: number(a?.accuracy) });
+                readings.querySelectorAll("details").forEach((row, i) => { row.open = !!open[i]; });
+                readings.querySelectorAll("summary")[focus]?.focus({ preventScroll: true });
             }
 
-            const empty = () => ({});
-            function serverSettings(settings) {
-                const form = panel(settings, "Server");
-                status(form, "Connection · " + connection);
-                const guide = add(form, "details");
-                add(guide, "summary", "RuView walkthrough");
-                add(guide, "p", "Choose a saved profile or name a new one. Save previews changes in memory. " +
-                    "Keep unauthenticated simulations on loopback. Never enter credentials here.");
-                add(guide, "p", "Check server operations, then inspect the source and age in RuView. " +
-                    "Check calibration separately. Recording support does not guarantee a successful start or stop.");
-                const note = status(form);
-                if (operator) {
-                    const profiles = new Map(rows(fixture.profiles).map(p => [p.name, p.url]));
-                    const profileRow = add(form, "div", "", "sense-row");
-                    const choices = field(profileRow, "Saved RuView profiles", "select");
-                    const edit = add(form, "div", "", "sense-row");
-                    const profile = field(edit, "Profile name", "text", fixture.active || "");
-                    profile.maxLength = 60;
-                    const url = field(edit, "RuView server address", "text", profiles.get(profile.value) || "");
-                    const token = field(edit, "Token, if the server wants one", "password");
-                    disable(token, "Credentials are unavailable in offline replay.");
-                    function choose(name) {
-                        choices.replaceChildren();
-                        add(choices, "option", "Choose a saved profile").value = "";
-                        for (const key of profiles.keys()) add(choices, "option", key).value = key;
-                        choices.value = name;
-                        profile.value = name;
-                        url.value = profiles.get(name) || "";
-                    }
-                    choose(profile.value);
-                    const use = action(profileRow, "use", () => ({ name: choices.value }), req => {
-                        choose(req.name);
-                        note.textContent = "Selected " + req.name + " for this preview. Recorded evidence is unchanged.";
-                    }, "Select this synthetic profile for the preview.");
-                    const save = action(edit, "save", () => ({ name: profile.value.trim(), url: url.value.trim() }), req => {
-                        profiles.set(req.name, req.url);
-                        choose(req.name);
-                        note.textContent = "Saved in this preview only. Recorded evidence is unchanged.";
-                        validate();
-                    }, "Save this synthetic profile in memory until the next snapshot.");
-                    function validate() {
-                        disable(use, reason("use") || (!choices.value && "Choose a saved profile."));
-                        const problem = !profile.value.trim() ? "Enter a profile name." :
-                            !profiles.has(profile.value.trim()) && profiles.size >= 12 ? "Profile list full." :
-                            !/^https?:\/\/[a-z0-9.-]+\.invalid(?::\d{1,5})?$/i.test(url.value.trim()) ?
-                                "Use a synthetic address such as https://example.invalid." : "";
-                        disable(save, reason("save") || problem);
-                        if (problem) note.textContent = problem;
-                    }
-                    choices.onchange = profile.oninput = url.oninput = () => { note.textContent = ""; validate(); };
-                    validate();
-                } else note.textContent = "Only operators can edit server profiles.";
+            const settings = bodyOf("Server");
+            const form = panel(settings, "Server");
+            const guide = add(form, "details");
+            add(guide, "summary", "RuView walkthrough");
+            add(guide, "p", "Get permission from everyone in the room before sensing or recording. " +
+                "Choose a profile or save a local address. Keep unauthenticated simulations on loopback.");
+            add(guide, "p", "Check operations and the source in RuView. Calibrate in an empty room, " +
+                "then check both minimums. Switching servers or leaving this page never stops recording.");
+            const saveNote = status(form);
+            let profile, choices, url, token, use, save;
+            if (operator) {
+                const row = add(form, "div", "", "sense-row");
+                choices = field(row, "Saved RuView profiles", "select");
+                use = button(row, "Use profile · WRITES", () => changeProfile("use", { name: choices.value }));
+                choices.onchange = controls;
+                const inputs = add(form, "div", "", "sense-row");
+                profile = field(inputs, "Profile name", "text");
+                profile.maxLength = 60;
+                url = field(inputs, "RuView server address", "url");
+                url.maxLength = 2048;
+                token = field(inputs, "Token, if the server wants one", "password");
+                token.maxLength = 512;
+                inputs.oninput = () => { edit++; };
+                save = button(inputs, "Save · WRITES", () => changeProfile("save", {
+                    name: profile.value.trim() || null, url: url.value.trim(), token: token.value
+                }));
+                add(form, "p", "Leave the mask to keep a token at the same address. " +
+                    "A blank token removes it. Clear the name and address to disconnect.");
+            } else saveNote.textContent = "Only operators can read or edit profiles.";
 
-                const columns = add(settings, "div", "", "sense-columns");
-                const operations = panel(columns, "Server operations");
-                const opNote = status(operations, "Check support without running commands.");
-                const checks = add(operations, "div");
-                const checkOps = action(operations, "operations", empty, () => {
+            async function changeProfile(name, data) {
+                writing = true;
+                const before = edit;
+                controls();
+                try {
+                    await send(name, { ...data, selection }, (saved, why) => {
+                        saveNote.textContent = !saved ? why : saved.run_only ?
+                            "For this run only. " + text(saved.problem) : "Saved.";
+                        if (saved) {
+                            if (before === edit) edit = 0;
+                            resetSelection();
+                            readConfig();
+                        }
+                    });
+                } finally {
+                    if (token) token.value = "";
+                    writing = false;
+                    controls();
+                    if (mounted() && doc.activeElement === doc.body) (name === "save" ? save : use).focus();
+                }
+            }
+
+            function readConfig() {
+                configBusy = true;
+                return send("config", {}, (data, why) => {
+                    if (!data) {
+                        saveNote.textContent = why;
+                        return;
+                    }
+                    if (selection && selection !== data.selection) resetSelection();
+                    config = data;
+                    selection = data.selection;
+                    profileName.textContent = "Profile · " + (data.active || "Unnamed") +
+                        (data.url ? " · " + data.url : " · No server configured");
+                    const chosen = choices.value;
+                    choices.replaceChildren();
+                    add(choices, "option", "Choose a saved profile").value = "";
+                    for (const key of data.profiles) add(choices, "option", key).value = key;
+                    choices.value = edit && data.profiles.includes(chosen) ? chosen : data.active;
+                    if (!edit) {
+                        profile.value = data.active;
+                        url.value = data.url;
+                        token.value = data.token_set ? "••••••" : "";
+                    }
+                    controls();
+                    readServer();
+                    if (active === "Recordings") refreshLists();
+                    if (active === "Calibration") checkCalibration();
+                }).finally(() => { configBusy = false; });
+            }
+
+            const columns = add(settings, "div", "", "sense-columns");
+            const operations = panel(columns, "Server operations");
+            const opNote = status(operations, "Check support without running commands.");
+            const checkOps = button(operations, "Check server operations", () => {
+                send("operations", {}, (data, why) => {
                     checks.replaceChildren();
-                    const list = rows(replies.operations);
-                    opNote.textContent = list.length ? "Unknown means the check was inconclusive." : "Operations unknown.";
-                    for (const op of list) facts(checks, { Operation: text(op.name), Kind: text(op.kind),
-                        Availability: ["available", "unavailable"].includes(op.status) ? op.status : "Unknown" });
+                    opNote.textContent = !data ? why : data.operations.length ?
+                        "Unknown means the check was inconclusive." : "No operations reported.";
+                    for (const op of rows(data?.operations)) facts(checks, {
+                        Operation: text(op.name), Kind: text(op.kind), Availability: text(op.status)
+                    });
                 });
-                disable(checkOps, reason("operations") || unavailable);
-                const catalog = panel(columns, "Models and LoRA profiles");
-                const catalogNote = status(catalog, unavailable || "Refresh to inspect the recorded catalog.");
-                const results = add(catalog, "div");
-                const refresh = action(catalog, "catalog", empty, () => {
-                    const data = replies.catalog;
+            });
+            const checks = add(operations, "div");
+            const catalog = panel(columns, "Models and LoRA profiles");
+            const catalogNote = status(catalog);
+            const catalogButton = button(catalog, "Refresh catalog", () => {
+                send("catalog", {}, (data, why) => {
+                    if (!data) {
+                        results.replaceChildren();
+                        catalogNote.textContent = why;
+                        return;
+                    }
                     results.replaceChildren();
                     const entries = [...rows(data?.models).map(m => ({ Model: text(m.id),
                         Size: number(m.size_bytes, " B"), Modified: time(m.modified_epoch) })),
@@ -450,194 +513,317 @@
                     };
                     inspect.onchange();
                 });
-                disable(refresh, reason("catalog") || unavailable);
-            }
+            });
+            const results = add(catalog, "div");
 
-            function calibrate(body) {
-                const calibration = panel(body, "Calibration");
-                add(calibration, "p", "Keep the room empty during capture. Check both minimums before finishing. " +
-                    "An acknowledgement alone cannot confirm calibration.");
-                const actions = add(calibration, "div", "", "sense-row");
-                const node = field(actions, "Calibration node", "select");
+            const calibration = panel(bodyOf("Calibration"), "Calibration");
+            add(calibration, "p", "Keep the room empty during capture. Check both minimums before finishing. " +
+                "An acknowledgement alone cannot confirm calibration.");
+            const actions = add(calibration, "div", "", "sense-row");
+            const node = field(actions, "Calibration node", "select");
+            node.onchange = controls;
+            const begin = button(actions, "Start calibration · WRITES",
+                () => calibrate("begin", { node_id: Number(node.value) }));
+            const finish = button(actions, "Finish calibration · WRITES",
+                () => calibrate("finish", { capture }));
+            const check = button(actions, "Check calibration", checkCalibration);
+            const outcome = status(calibration);
+            const measurement = status(calibration, "Measured state · Unknown");
+            function nodes() {
+                const ids = [...new Set(rows(server?.nodes).map(n => n.node_id)
+                    .filter(id => Number.isInteger(id) && id >= 0 && id <= 255))];
+                if (node.length && node.dataset.ids === ids.join()) return;
+                const selected = node.value;
+                node.dataset.ids = ids.join();
+                node.replaceChildren();
                 add(node, "option", "Choose a node").value = "";
-                for (const n of rows(server.nodes)) {
-                    if (Number.isInteger(n.node_id) && n.node_id >= 0 && n.node_id <= 255) {
-                        add(node, "option", "Node " + n.node_id).value = n.node_id;
-                    }
-                }
-                const outcome = status(calibration, unavailable || "No calibration requested.");
-                const measurement = status(calibration, "Measured state · Unknown");
-                let capture;
-                function measure(key) {
-                    const reply = replies[key];
-                    if (key !== "check") outcome.textContent = reply?.acknowledged === true ?
-                        "Request acknowledged." : reply?.acknowledged === false ? "Request refused." : "Request outcome unknown.";
-                    const m = reply?.measurement;
-                    const known = ["none", "uncalibrated", "collecting", "fresh", "stale", "expired"].includes(m?.status);
-                    measurement.textContent = known ? "Measured state · " + m.status + (m.status === "none" ? "" :
-                        " · Frames " + number(m.frame_count) + " (minimum " + number(m.min_frames) +
-                        ") · Seconds " + number(m.elapsed_s) + " (minimum " + number(m.min_duration_s) + ")") :
-                        "Measured state · Unknown. Check calibration again.";
-                    capture = ["collecting", "uncalibrated"].includes(m?.status) &&
-                        typeof m.capture === "string" ? m.capture : "";
+                for (const id of ids) add(node, "option", "Node " + id).value = id;
+                if (selected && ids.includes(Number(selected))) node.value = selected;
+            }
+            function checkCalibration() {
+                capture = null;
+                controls();
+                return send("check", {}, (m, why) => {
+                    measurement.textContent = !m ? "Measured state · Unknown. " + why :
+                        "Measured state · " + m.status + " · Frames " + number(m.frame_count) +
+                        " (minimum " + number(m.min_frames) + ") · Seconds " + number(m.elapsed_s) +
+                        " (minimum " + number(m.min_duration_s) + ") · Nodes " +
+                        (m.source_node_ids?.join(", ") || "Unknown");
+                    capture = m?.capture;
                     controls();
-                }
-                const begin = action(actions, "begin", () => ({ node_id: Number(node.value) }),
-                    () => measure("begin"), "Preview starting calibration on the selected node.");
-                const finish = action(actions, "finish", () => ({ capture }),
-                    () => measure("finish"), "Preview finishing the measured capture.");
-                const check = action(actions, "check", empty, () => measure("check"));
-                function controls() {
-                    disable(node, reason("begin") || unavailable || (node.length === 1 && "No nodes available."));
-                    disable(begin, reason("begin") || unavailable || (!node.value && "Choose a node."));
-                    disable(finish, reason("finish") || unavailable || (!capture && "Check for a measured capture first."));
-                    disable(check, reason("check") || unavailable);
-                }
-                node.onchange = controls;
+                });
+            }
+            async function calibrate(name, body) {
+                writing = true;
+                controls();
+                await send(name, { ...body, selection }, (data, why) => {
+                    outcome.textContent = !data ? why : [
+                        data.acknowledged === true ? "Request acknowledged." :
+                            data.acknowledged === false ? "Request refused." : "Acknowledgement uncertain.",
+                        data.problem
+                    ].filter(Boolean).join(" ");
+                    checkCalibration();
+                });
+                writing = false;
                 controls();
             }
 
-            function recordingControls(recordings) {
-                const recorder = panel(recordings, "Recordings");
-                add(recorder, "p", "Stop ends whichever recording is active, including one started elsewhere. " +
-                    "The last reported name may be out of date.", "ws-warning");
-                const controlsRow = add(recorder, "div", "", "sense-row");
-                const input = field(controlsRow, "Name for a new recording", "text");
-                const exact = field(controlsRow, "Use this exact name", "checkbox");
-                disable(input, reason("start") || unavailable);
-                disable(exact, reason("start") || unavailable);
-                const preview = status(recorder);
-                add(recorder, "p", "Use up to 57 letters, digits, dots, hyphens or underscores, or 64 for an exact name. " +
-                    "Start with a letter or digit. A six-character ending reduces collisions. Even after a list check, " +
-                    "a simultaneous start with the same name can overwrite a recording.", "ws-secondary");
-                const recordStatus = status(recorder, unavailable || server.recording_notice ||
-                    (server.recording?.id ? "Last reported · " + text(server.recording.id) +
-                        (server.recording.started_here ? " · Started here" : " · Started elsewhere") : "Recording status unknown."));
-                const lists = add(recordings, "div", "", "sense-columns");
-                const reported = panel(lists, "Recordings reported by RuView");
-                const files = add(reported, "div");
-                const local = panel(lists, "Local recording requests");
-                local.hidden = Boolean(reason("history"));
-                const capacity = status(local);
-                const attempts = add(local, "div");
-                let history, list, suffix = "", draft;
-                function suggest() {
-                    const taken = new Set(rows(list?.recordings).map(r => r.id));
-                    const prior = suffix;
-                    for (let attempt = 0; attempt < 8; attempt++) {
-                        suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(6, "0").slice(-6);
-                        if (suffix !== prior && !taken.has(input.value.trim() + "_" + suffix)) break;
-                        suffix = "";
-                    }
-                    updateName();
+            const recordings = bodyOf("Recordings");
+            const recorder = panel(recordings, "Recordings");
+            add(recorder, "p", "Get permission before recording. Leaving or switching servers never stops a recording.");
+            const controlsRow = add(recorder, "div", "", "sense-row");
+            const input = field(controlsRow, "Name for a new recording", "text");
+            input.maxLength = 64;
+            const exact = field(controlsRow, "Use this exact name", "checkbox");
+            const ending = button(controlsRow, "New ending", suggest);
+            const automatic = button(controlsRow, "Automatic ending", () => {
+                suffix = null;
+                controls();
+            });
+            const start = button(controlsRow, "Start · WRITES", () => record("start", {
+                name: input.value.trim(), exact: exact.checked, ending: exact.checked ? null : suffix
+            }));
+            const preview = status(recorder);
+            add(recorder, "p", "Start with a letter or digit. Use up to 57 letters, digits, dots, hyphens " +
+                "or underscores, or 64 for an exact name. Concurrent starts can overwrite a recording. " +
+                "An automatic ending may be unchecked if the list is incomplete.");
+            const lastReported = status(recorder);
+            const stopRow = add(recorder, "div", "", "sense-row");
+            const stop = button(stopRow, "Stop recording · STOP", () => record("stop", {}));
+            add(stopRow, "strong", "Stop ends whatever the server is recording, even if another program started it.", "ws-warning");
+            const recordStatus = status(recorder);
+            add(recorder, "p", "Neither a server file nor a local request proves current activity.");
+            const lists = add(recordings, "div", "", "sense-columns");
+            const reported = panel(lists, "Recordings reported by RuView");
+            const listButton = button(reported, "Refresh list", readList);
+            const files = add(reported, "div");
+            const local = panel(lists, "Local recording requests");
+            local.hidden = !operator;
+            button(local, "Refresh local history", readHistory);
+            const capacity = status(local);
+            const attempts = add(local, "div");
+            let suffix = null;
+            input.oninput = exact.onchange = controls;
+            function suggest() {
+                const taken = new Set(rows(list?.recordings).map(r => r.id));
+                const prior = suffix;
+                for (let draw = 0; draw < 8; draw++) {
+                    suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(6, "0").slice(-6);
+                    if (suffix !== prior && !taken.has(input.value.trim() + "_" + suffix)) break;
+                    suffix = "";
                 }
-                function updateName() {
-                    input.maxLength = exact.checked ? 64 : 57;
-                    draft = proposal(input.value, exact.checked, suffix, list, history);
-                    disable(ending, reason("ending") || unavailable || (exact.checked && "Exact names have no ending.") ||
-                        (!input.value.trim() && "Enter a recording name."));
-                    disable(start, reason("start") || unavailable || draft.reason);
-                    preview.textContent = reason("start") ? "Only operators can request recordings." :
-                        [draft.name && "Proposed name · " + draft.name, draft.reason].filter(Boolean).join(" · ");
-                }
-                function record(key, req) {
-                    const reply = replies[key];
-                    const message = reply?.success === true ? "Server reported " + key + " · " +
-                        text(reply.recording_id) : reply?.success === false ? "Server refused · " +
-                        text(reply.error) : "Recording outcome unknown. Check the server before retrying.";
-                    recordStatus.textContent = message;
-                    if (key === "start") {
-                        const outcome = reply?.success === true ? "started" : reply?.success === false ? "refused" : "unanswered";
-                        showHistory({ ...history, remaining: history.remaining - 1, requests: [...history.requests,
-                            { name: req.name, requested_at: fixture.checked_at, outcome }] });
-                        updateName();
-                    }
-                }
-                function showList(value) {
+                controls();
+            }
+            function readList() {
+                return send("list", {}, (value, why) => {
                     list = value;
                     files.replaceChildren();
-                    if (!Array.isArray(list?.recordings) || list.problem || list.left_out) {
-                        add(files, "p", unavailable || "Complete list unavailable.", "ws-warning");
-                    } else if (!list.recordings.length) add(files, "p", "No recordings.");
+                    if (!list?.recordings) add(files, "p", list?.problem?.message ||
+                        (list ? "No server configured." : why), "ws-warning");
+                    else if (list.left_out) add(files, "p", "Partial list · Rows omitted: " + list.left_out, "ws-warning");
+                    else if (!list.recordings.length) add(files, "p", "No recordings.");
                     for (const file of rows(list?.recordings)) facts(files, { Name: text(file.id),
                         Frames: number(file.frames), Size: number(file.size_bytes, " B"), "Last written": time(file.modified_epoch) });
-                }
-                function showHistory(value) {
-                    attempts.replaceChildren();
+                    controls();
+                });
+            }
+            function readHistory() {
+                return send("history", {}, (value, why) => {
                     history = value;
-                    if (!Array.isArray(value?.requests) || !Number.isSafeInteger(value.limit) || value.limit < 1 ||
-                        value.remaining !== value.limit - value.requests.length || value.remaining < 0 ||
-                        value.requests.some(r => !r?.name || !Number.isSafeInteger(r.requested_at))) {
-                        history = null;
-                        capacity.textContent = "Local history unavailable. Refresh before starting.";
-                        return;
-                    }
-                    capacity.textContent = value.requests.length + " of " + value.limit + " requests kept · " +
-                        value.remaining + " remaining";
-                    if (value.last_refusal) capacity.textContent += " · Last local refusal: " +
+                    attempts.replaceChildren();
+                    capacity.textContent = !value ? why : value.requests.length + " of " +
+                        value.limit.toLocaleString("en-US") + " requests kept · " + value.remaining + " remaining";
+                    if (value?.last_refusal) capacity.textContent += " · Last local refusal: " +
                         text(value.last_refusal.name) + " · " + time(value.last_refusal.requested_at);
-                    for (const row of [...value.requests].reverse()) facts(attempts, { Name: text(row.name),
-                        Requested: time(row.requested_at), Outcome: text(row.outcome) });
-                }
-                const ending = action(controlsRow, "ending", () => ({ id: input.value.trim() }), suggest);
-                const start = action(controlsRow, "start", () => ({ name: draft.name, exact: exact.checked }),
-                    req => record("start", req), "Preview a recording request. A concurrent start can overwrite the same name.");
-                const stop = action(controlsRow, "stop", empty, req => record("stop", req));
-                disable(stop, reason("stop") || unavailable);
-                const refreshList = action(reported, "list", empty, () => {
-                    showList(replies.list);
-                    updateName();
+                    for (const row of rows(value?.requests).reverse()) facts(attempts, {
+                        Name: text(row.name), Requested: time(row.requested_at), Outcome: text(row.outcome)
+                    });
+                    controls();
                 });
-                disable(refreshList, reason("list") || unavailable);
-                action(local, "history", empty, () => {
-                    showHistory(history || replies.history);
-                    updateName();
+            }
+            function refreshLists() {
+                readList();
+                if (operator) readHistory();
+            }
+            async function record(name, body) {
+                if (name === "start") writing = true;
+                else stopping = true;
+                controls();
+                const version = ++recorderVersion;
+                await send(name, { ...body, selection }, (data, why, state) => {
+                    if (version !== recorderVersion) return;
+                    recorderVersion++;
+                    if (data?.outcome === "unknown" || state === "unknown") {
+                        lastReported.textContent = "Last reported name unknown. Check the server and refresh the list.";
+                    } else if (["stopped", "nothing recording"].includes(data?.outcome)) {
+                        lastReported.textContent = "No current name known.";
+                    } else if (data?.reported_id) {
+                        lastReported.textContent = "Last reported · " + data.reported_id;
+                    }
+                    const message = {
+                        started: "Recording started.", stopped: "Recording stopped.",
+                        "already recording": "The server is already recording.",
+                        "nothing recording": "The server was not recording.",
+                        refused: "Request refused.", unknown: "Recording outcome unknown."
+                    };
+                    recordStatus.textContent = !data ? why : [
+                        message[data.outcome], data.requested_id && "Requested · " + data.requested_id,
+                        data.reported_id && "Reported · " + data.reported_id, data.watermark, data.note, data.problem
+                    ].filter(Boolean).join(" ");
+                    refreshLists();
+                    readServer();
                 });
-                input.oninput = exact.onchange = suggest;
-                showList(available ? fixture.list : null);
-                if (!local.hidden) showHistory(fixture.history);
-                updateName();
+                if (name === "start") {
+                    writing = false;
+                    exact.checked = false;
+                } else stopping = false;
+                controls();
             }
 
-            nativeReadings(pages.get("Sense").body);
-            providerReadings(pages.get("RuView").body);
-            serverSettings(pages.get("Server").body);
-            calibrate(pages.get("Calibration").body);
-            recordingControls(pages.get("Recordings").body);
+            function controls() {
+                const unavailable = !selection || !(config?.url || server?.configured) ?
+                    "Choose a server." : "";
+                const denied = operator ? "" : "Only operators can do this.";
+                const busy = writing ? "Waiting for a reply." : "";
+                if (operator) {
+                    const pending = !selection && "Read the current profile first.";
+                    disable(use, busy || pending || (!choices.value && "Choose a saved profile."));
+                    disable(save, busy || pending);
+                }
+                for (const item of [checkOps, catalogButton, check, listButton]) disable(item, unavailable);
+                disable(node, denied || unavailable || (node.length <= 1 && "No reported nodes."));
+                disable(begin, denied || busy || unavailable || (!node.value && "Choose a node."));
+                disable(finish, denied || busy || unavailable || (!capture && "Check for a measured capture first."));
+                disable(stop, denied || unavailable || (stopping && "Waiting for Stop."));
+                for (const item of [input, exact]) disable(item, denied || unavailable);
+                for (const item of [ending, automatic]) disable(item, denied || unavailable ||
+                    (exact.checked && "Exact names have no ending.") || (!input.value.trim() && "Enter a name."));
+                const draft = proposal(input.value, exact.checked, suffix, list, history);
+                disable(start, denied || unavailable || busy || (stopping && "Waiting for Stop.") || draft.reason);
+                preview.textContent = denied || unavailable || [
+                    draft.name && "Proposed name · " + draft.name, draft.reason
+                ].filter(Boolean).join(" · ");
+            }
+
+            function resetSelection() {
+                generation++;
+                selection = config = server = history = list = capture = lastRead = null;
+                historical = false;
+                for (const el of [measurement, outcome, recordStatus, lastReported, capacity, opNote,
+                    catalogNote, checks, results, files, attempts, signal, problem, timing, readings]) el.replaceChildren();
+                source.textContent = "Server unknown";
+                profileName.textContent = operator ? "Reading profile…" : "Viewer";
+                exact.checked = false;
+                nodes();
+                controls();
+            }
+
+            function age() {
+                const elapsed = Math.max(0, Date.now() - lastRead);
+                const label = sourceLabel(server, elapsed);
+                source.textContent = "RuView · " + label;
+                source.className = label === "Live" ? "ws-data" : "ws-warning";
+                const measured = server?.latest?.age_ms;
+                timing.textContent = [label, historical && "Historical readings",
+                    server?.status?.source, server?.info?.version && "Version " + server.info.version,
+                    "Read " + time(server?.read_at), "Measurement age " +
+                    (Number.isFinite(measured) ? number(Math.round(measured + elapsed), " ms") : "Unknown"),
+                    "Frame gap " + number(server?.status?.last_frame_age_ms, " ms")].filter(Boolean).join(" · ");
+                if (nativeCurrent && Date.now() - lastNative >= 10000) native(null, "Native readings are stale.");
+            }
+
+            async function readServer() {
+                if (readingBusy || !mounted()) return;
+                readingBusy = true;
+                const requestedAt = Date.now();
+                const version = recorderVersion;
+                const epoch = generation;
+                try {
+                    await send("reading", {}, (data, why) => {
+                        if (!data) {
+                            problem.textContent = why;
+                            historical = readings.childElementCount > 0;
+                            lastRead = Date.now() - 10000;
+                            age();
+                            return;
+                        }
+                        if (selection !== data.selection) {
+                            if (selection) resetSelection();
+                            if (operator) {
+                                readConfig();
+                                return;
+                            }
+                            selection = data.selection;
+                            if (active === "Recordings") refreshLists();
+                            if (active === "Calibration") checkCalibration();
+                        }
+                        server = data;
+                        lastRead = requestedAt;
+                        problem.textContent = data.problem ?
+                            (data.reachable ? "Partial reading · " : "") + data.problem.message : "";
+                        signal.textContent = "Quality " + number(data.latest?.signal_quality_score) +
+                            " · " + text(data.latest?.quality_verdict) + " · Frame gap " +
+                            number(data.status?.last_frame_age_ms, " ms");
+                        if (version === recorderVersion) lastReported.textContent = data.recording ?
+                            "Last reported · " + data.recording.id +
+                            (data.recording.started_here ? " · Started here" : " · Started elsewhere") :
+                            "No current name known. Check the server before starting again.";
+                        providerReadings();
+                        age();
+                        nodes();
+                        controls();
+                    });
+                } finally {
+                    readingBusy = false;
+                    if (mounted() && generation !== epoch && selection) readServer();
+                }
+            }
+
+            refresh = (manual = true) => {
+                if (!nativeBusy) {
+                    nativeBusy = true;
+                    send("view", {}, native).finally(() => { nativeBusy = false; });
+                }
+                if (operator && (manual || !selection)) {
+                    if (!configBusy) readConfig();
+                } else readServer();
+            };
+            select(active);
+            nodes();
+            controls();
+            queueMicrotask(() => { if (mounted()) refresh(); });
+            timer = setInterval(() => refresh(false), 2000);
+            ageTimer = setInterval(age, 1000);
         }
 
-        function reset() {
-            review?.close();
-            review = null;
+        function clear() {
+            generation++;
+            refresh = null;
+            clearInterval(timer);
+            clearInterval(ageTimer);
             grid?.destroy();
-            grid = null;
             page.replaceChildren();
         }
-        const life = new AbortController();
-        doc.defaultView.addEventListener("keydown", e => {
-            if (e.ctrlKey && e.shiftKey && e.key === "F12") review?.close();
-        }, { capture: true, signal: life.signal });
-        page.oninput = () => review?.close();
-        render();
+        build();
         return {
             update(next) {
-                if (destroyed || next.documentId !== documentId || !Number.isSafeInteger(next.revision) ||
-                    next.revision <= context.revision) return false;
-                const sameRole = !next.role || next.role === context.role;
-                const keys = sameRole ? grid?.state().keys : [];
-                if (!sameRole) previous = null;
+                if (destroyed || next.documentId !== documentId || next.revision < context.revision) return false;
+                const roleChanged = next.role && next.role !== context.role;
                 context = { ...context, ...next };
-                reset();
-                render(keys);
+                generation++;
+                if (roleChanged) {
+                    clear();
+                    build();
+                } else if (refresh) queueMicrotask(() => refresh?.());
                 return true;
             },
             destroy() {
                 destroyed = true;
-                life.abort();
-                reset();
+                clear();
                 page.remove();
             }
         };
     }
-    return { version: 1, createRegistry, mount, room, proposal, fields };
+
+    return { version: 1, mount, room, proposal, nodePage, sourceLabel };
 });

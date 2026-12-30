@@ -42,7 +42,7 @@
     background: var(--ws-canvas);
 }
 
-.sensing :where(.sense-body, .sense-columns, .sense-panel, dialog[open]) {
+.sensing :where(.sense-body, .sense-columns, .sense-panel) {
     display: grid;
     gap: var(--ws-gap-md);
     align-content: start;
@@ -127,12 +127,18 @@
     max-inline-size: 100%;
 }
 
-.sensing dialog {
-    max-inline-size: min(var(--ws-list-min), 100%);
-    background: var(--ws-chrome);
-    color: var(--ws-text);
-    border: var(--ws-divider-width) solid var(--ws-secondary);
-    padding: var(--ws-dialog-inset);
+.sensing :is(input, select, label, .sense-title > *) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.sensing .sense-title {
+    justify-content: space-between;
+}
+
+.sensing .sense-body > div:has(> .sense-columns) {
+    display: grid;
+    gap: var(--ws-gap-md);
 }
 
 .sensing [hidden] {

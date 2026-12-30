@@ -304,11 +304,19 @@ def test_the_recordings_are_their_own_request(rig, fake):
     fake.recordings = {"walk-01": dict(listing)}
 
     assert rig.get("/api/ruview/recordings").get_json() == {
-        "problem": None, "recordings": [{"id": "walk-01", **listing}]}
+        "problem": None, "left_out": 0, "recordings": [{"id": "walk-01", **listing}]}
 
     fake.stop()
     gone = rig.get("/api/ruview/recordings").get_json()
     assert gone["recordings"] is None and gone["problem"]["kind"] == "unreachable"
+
+
+def test_recordings_count_unreadable_rows(rig, fake):
+    rig.point_at(fake)
+    fake.instead["/api/v1/recording/list"] = listing({"id": "walk"}, {"id": None}, {})
+    result = rig.get("/api/ruview/recordings").get_json()
+    assert result["left_out"] == 2
+    assert [row["id"] for row in result["recordings"]] == ["walk"]
 
 
 def made_from(typed):

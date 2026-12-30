@@ -334,7 +334,6 @@ def test_preview_only_monitoring_pages_use_their_installed_legacy_view():
         client, _ = sign_in(app)
         boot = bootstrap(client)[1]
         for page in (
-            "sensing",
             "followers",
         ):
             assert page not in boot["disconnected"]

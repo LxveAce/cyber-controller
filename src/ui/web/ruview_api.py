@@ -447,7 +447,9 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if target is None:
             return jsonify({"recordings": None, "problem": None})
         try:
-            return jsonify({"recordings": client.list_recordings(target).rows, "problem": None})
+            listing = client.list_recordings(target)
+            return jsonify({"recordings": listing.rows, "left_out": listing.left_out,
+                            "problem": None})
         except RuViewError as error:
             return jsonify({"recordings": None, "problem": _problem(error)})
 

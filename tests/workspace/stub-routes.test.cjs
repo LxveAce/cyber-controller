@@ -206,7 +206,6 @@ test("workspace navigation replaces fixture-only pages", async t => {
     ["Recovery", "analyze/recovery", "crack"],
     ["Targets", "scan/targets", "hunt", "hunt-targets"],
     ["Rules", "operate/rules", "device", "xcomm-rules"],
-    ["Sensing", "scan/sensing", "ruview"],
   ];
   const unbuilt = [
     ["Missions", "operate/missions"],
