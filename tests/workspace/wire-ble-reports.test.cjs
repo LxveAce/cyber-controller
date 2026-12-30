@@ -234,15 +234,24 @@ test("BLE shows which boards heard a device and what the live lists dropped", as
   await line(panel, "Scan reports held 3 of 200. Dropped at capacity 0. Removed 0.").waitFor();
   await line(panel, "For feed losses, see Diagnostics, live store.").waitFor();
   await panel.getByText(/older Hunt page \(\/reform\) keeps its own list/).waitFor();
-  const row = devices.getByRole("row").filter({hasText: "<img src=x>"});
+  const row = devices.getByRole("row").filter({hasText: "02:00:00:00:00:01"});
   const heard = await row.getByRole("gridcell").nth(3).textContent();
-  assert.match(heard, /^USB-10 \(reader-2\), session 10, 0 s ago, heard 1, signal not given; USB-9 /);
+  assert.match(heard, /^USB-10 \(reader-2\) signal not given, 0 s ago, heard 1, session 10; USB-9 /);
   assert.equal(heard.split("; ").length, 9);
   assert.match(heard, /; Earlier board entries dropped: 2$/);
+  const boards = panel.getByRole("list", {name: "Boards that heard 02:00:00:00:00:01"});
+  assert.equal(await boards.count(), 0);
+  await devices.getByRole("gridcell").first().focus();
+  await page.keyboard.press("ArrowDown");
+  await boards.waitFor();
+  assert.deepEqual(await boards.getByRole("listitem").allTextContents(), heard.split("; "));
+  app.step = "bench";
+  await page.clock.fastForward(3000);
+  await boards.getByText("USB-1 (reader-1) -61 dBm, 0 s ago, heard 1, session 1", {exact: true}).waitFor();
   const cut = devices.getByRole("row").filter({hasText: "Shelf (label)"});
   assert.match(await cut.textContent(), /not given.*name incomplete/);
   assert.match(await reports.getByRole("row").filter({hasText: "Cut sho"}).textContent(),
-    /not given.*not given.*label incomplete/);
+    /label incomplete.*not given.*not given/);
   assert.doesNotMatch(await panel.textContent(), /Unknown|privateword|Sta\b/);
   assert.equal(await panel.locator("img").count(), 0);
   for (const width of [1120, 760, 420]) {

@@ -9,7 +9,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   const life = new AbortController();
   const options = {signal: life.signal};
   let context = initial, timer, running, waiting, pending, followed, startReason;
-  let asked, available, picked, reported = [];
+  let asked, available, picked, reported = [], boardsOf = new Map();
   root.className = "ble-page";
 
   function add(parent, tag, text, style = "") {
@@ -71,17 +71,22 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
         ({...row, scan_epoch: given(row.scan_epoch), reported_index: given(row.reported_index)}))};
   }
 
+  const ageAt = (now, at) => Math.max(0, Math.floor(now - at));
+
+  function boardsHeard({seenBy, boardsGone}, now) {
+    const heard = seenBy.map(board => board.port + " (" + board.firmware + ") " +
+      (board.rssi == null ? "signal not given" : board.rssi + " dBm") + ", " + ageAt(now, board.last) +
+      " s ago, heard " + board.count + ", session " + board.session);
+    if (boardsGone > 0) heard.push("Earlier board entries dropped: " + boardsGone);
+    return heard;
+  }
+
   function deviceCells(row, now) {
-    const age = at => Math.max(0, Math.floor(now - at));
-    const heard = row.seenBy.map(board => board.port + " (" + board.firmware + "), session " +
-      board.session + ", " + age(board.last) + " s ago, heard " + board.count + ", " +
-      (board.rssi == null ? "signal not given" : board.rssi + " dBm"));
-    if (row.boardsGone > 0) heard.push("Earlier board entries dropped: " + row.boardsGone);
     const cut = [row.nameIncomplete && "name", row.labelIncomplete && "label"].filter(Boolean);
     return {
       addr: row.addr, name: row.name || (row.label && row.label + " (label)"),
-      rssi: given(row.rssi), heardBy: heard.join("; "), vendor: row.vendor,
-      first: age(row.first_seen), last: age(row.last_seen),
+      rssi: given(row.rssi), heardBy: boardsOf.get(row.addr).join("; "), vendor: row.vendor,
+      first: ageAt(now, row.first_seen), last: ageAt(now, row.last_seen),
       cut: cut.length ? cut.join(" and ") + " incomplete" : "",
       trace: row.samples.map(({rssi}) =>
         "▁▂▃▄▅▆▇█"[Math.max(0, Math.min(7, Math.floor((rssi + 100) / 10)))]).join("")
@@ -104,14 +109,18 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     controls();
     if (data && !pending) timer = setTimeout(updateReports, 3000);
     const {rows, total, next} = data?.devices || {rows: [], total: 0};
+    boardsOf = new Map(rows.map(row => [row.addr, boardsHeard(row, data.now)]));
     return {revision, valid: true, total, matched: total, nextCursor: next?.fixed.offset,
       page: rows.map(row => deviceCells(row, data.now))};
   }
 
   add(root, "p", "Hunt lists a device only when a board reports a device address. Heard by gives each " +
-    "board's own reading, the board that heard the device last first. Each trace shows the latest " +
-    "12 readings from the last minute, oldest first.");
+    "board's own reading, the board that heard the device last first. Select a device to list them. " +
+    "Each trace shows the latest 12 readings from the last minute, oldest first.");
   const deviceHost = add(root, "div", "", "ble-grid");
+  // Eight boards do not fit in a cell, and only a mouse can ask a cell for its full text.
+  const boardList = add(root, "ul", "");
+  boardList.hidden = true;
   const deviceCount = add(root, "p", "");
   add(root, "p", "Scan reports · A board can print a name or an address in the same field. Labels cannot identify devices.");
   const notice = add(root, "p", "", "ble-notice");
@@ -124,20 +133,31 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   add(root, "p", "These controls affect only this live list. The older Hunt page (/reform) keeps its " +
     "own list until it is cleared there or the app closes.");
 
-  function selected(event) {
-    if (event.type === "select") {
-      picked = event.keys.length === 1 && !event.hidden ? event.keys[0] : undefined;
-      controls();
-    }
+  // Calls *choose* with the one selected row's key, or with none.
+  const choosing = choose => event => {
+    if (event.type === "select") choose(event.keys.length === 1 && !event.hidden ? event.keys[0] : undefined);
     return initial.selectedRows(event);
+  };
+
+  function pickReport(key) {
+    picked = key;
+    controls();
+  }
+
+  function listBoards(addr) {
+    const heard = boardsOf.get(addr);
+    boardList.replaceChildren();
+    boardList.hidden = !heard;
+    boardList.setAttribute("aria-label", heard ? "Boards that heard " + addr : "");
+    for (const entry of heard || []) add(boardList, "li", entry);
   }
 
   const reports = table(reportHost, "ble.observations", "BLE scan reports", "observation_id", [
-    ["label", "Reported label"], ["rssi", "Signal (dBm)", "number"],
+    ["label", "Reported label"], ["cut", "Incomplete"], ["rssi", "Signal (dBm)", "number"],
     ["device_source", "Board"], ["observed_at", "Observed", "string", 272], ["format", "Format"],
     ["connection_epoch", "Connection"], ["scan_epoch", "List scan"],
-    ["reported_index", "List number"], ["cut", "Incomplete"]
-  ], reportPage, selected);
+    ["reported_index", "List number"]
+  ], reportPage, choosing(pickReport));
 
   function blocked() {
     return context.connected ? context.registry.reason(read, context) : "Offline.";
@@ -312,7 +332,7 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     ["heardBy", "Heard by", "string", 460], ["trace", "Signal trace"], ["vendor", "Vendor"],
     ["first", "First seen (s ago)", "number"], ["last", "Last seen (s ago)", "number"],
     ["cut", "Incomplete", "string", 210]
-  ], devicePage);
+  ], devicePage, choosing(listBoards));
   return {update, unmount() {
     life.abort();
     clearTimeout(timer);
