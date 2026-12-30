@@ -116,13 +116,12 @@ class Node {
 
 async function settle() { for (let n = 0; n < 16; n++) await Promise.resolve(); }
 
-function marauderPage(answers) {
+function firmwarePage(row, answers = {}) {
   const doc = { activeElement: null, defaultView: {}, getElementById: () => null,
     addEventListener() {}, removeEventListener() {} };
   doc.createElement = tag => new Node(tag, doc);
   const host = doc.createElement('main');
   const replays = [];
-  const row = { ...serial, name: 'Marauder', id: 'marauder', danger: '', reason: '', why: '' };
   const fixture = { synthetic: true, devices: [port], rows: [row],
     get: async () => ({ fetched: true, release: 'v1.21.1', variants: [build] }),
     replay: async value => {
@@ -138,6 +137,8 @@ function marauderPage(answers) {
   const says = text => nodes().some(node => node.textContent === text);
   return { doc, replays, nodes, named, labelled, says };
 }
+const marauderPage = answers => firmwarePage(
+  { ...serial, name: 'Marauder', id: 'marauder', danger: '', reason: '', why: '' }, answers);
 const plain = value => JSON.parse(JSON.stringify(value));
 
 test('the workspace reads a Marauder board and offers the update first, as the app alone', async () => {
@@ -208,6 +209,30 @@ test('the workspace says up to date, or that the version is unknown and offers b
   p.labelled('Port').value = '';
   p.labelled('Port').onchange();
   assert.deepEqual([p.named('Update to v1.21.1').hidden, p.named('Flash in full').hidden], [true, true]);
+});
+
+test('a labelled firmware shows its label in the list, when chosen and in its capabilities', () => {
+  for (const id of ['m5gotchi', 'minigotchi', 'pwnagotchi']) {
+    const { name, danger } = JSON.parse(fs.readFileSync(
+      path.join(workspace, `../../../config/profiles/${id}.json`), 'utf8'));
+    assert.equal(danger, 'lab-only', id);
+    for (const row of [{ ...serial, id, name, danger, reason: '', why: '' },
+      { ...serial, id, name, danger, reason: 'Not flashed from here.', why: 'no image' }]) {
+      const p = firmwarePage(row);
+      const beside = node => node.parentElement.children.some(child =>
+        child.tagName === 'STRONG' && child.textContent === 'lab-only');
+      const pick = p.named(name);
+      assert.ok(beside(pick), `${id} in the list`);
+      pick.onclick();
+      const title = p.nodes().find(node => node.tagName === 'H3' && node.textContent === name);
+      assert.ok(beside(title), `${id} when chosen`);
+      p.nodes().find(node => node.tagName === 'BUTTON' && /capabilities/i.test(node.textContent))
+        .onclick();
+      const dialog = p.nodes().find(node => node.tagName === 'DIALOG');
+      assert.ok([...dialog.walk()].some(node => node.textContent === 'lab-only'),
+        `${id} in its capabilities`);
+    }
+  }
 });
 
 test('offline shell, keyboard, selection, review and stale replies', async t => {

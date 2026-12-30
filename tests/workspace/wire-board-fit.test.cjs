@@ -94,6 +94,13 @@ test("signed-in keyboard and form reads share one handler and render real eviden
     assert.equal(posts[0].calls, 0);
     assert.deepEqual(JSON.parse(await raw.textContent()), posts[0].result);
     assert.match(await raw.textContent(), /\[withheld\]/);
+    // The only list of the workspace that has a firmware for an SD card is this one.
+    for (const name of ["M5Gotchi", "MinigotchiV3", "Pwnagotchi"]) {
+      assert.equal(await profile.locator("option", {hasText: name}).textContent(),
+        name + " · lab-only");
+      await profile.selectOption(name);
+      assert.equal(await page.locator(".fw-body .ws-danger").textContent(), "lab-only", name);
+    }
     const row = posts[0].result.catalogue.rows.find(item => item.danger);
     await profile.selectOption(row.name);
     assert.equal(await page.locator(".fw-body .ws-danger").textContent(), row.danger);

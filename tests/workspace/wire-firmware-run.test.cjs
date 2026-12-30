@@ -225,7 +225,10 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
 
   // A firmware keeps the danger label the existing card shows.
   const firmware = page.getByRole("combobox", {name: "Firmware", exact: true});
-  assert.equal(await firmware.locator("option", {hasText: /^POSEIDON · illegal-tx/}).count(), 1);
+  for (const marked of [/^POSEIDON · illegal-tx/, /^M5Gotchi · lab-only/,
+    /^MinigotchiV3 · lab-only/]) {
+    assert.equal(await firmware.locator("option", {hasText: marked}).count(), 1, String(marked));
+  }
 
   // A build that its own tool writes to a drive is listed, marked and not offered here.
   const build = page.getByLabel("Build", {exact: true});

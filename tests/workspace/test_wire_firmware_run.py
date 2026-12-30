@@ -877,6 +877,23 @@ def test_the_review_of_a_firmware_marked_dangerous_carries_its_label():
         assert finished(desk) == []
 
 
+def test_a_firmware_that_attacks_unasked_is_marked_in_the_list_and_in_its_review():
+    """Two of the three cannot be flashed from here and have no review to warn in."""
+    with desktop() as desk:
+        listed = {row["id"]: row for row in ask(desk, run.LOOK)().json["result"]["firmware"]}
+        for name in ("m5gotchi", "minigotchi", "pwnagotchi"):
+            assert listed[name]["danger"] == "lab-only", name
+        assert listed["m5gotchi"]["why"] in ("", "not shown")
+        for name in ("minigotchi", "pwnagotchi"):
+            assert listed[name]["reason"] and listed[name]["why"] != "not shown", name
+        review = ask(desk, run.FLASH, port="USB-A", profile="M5Gotchi", variant="", mode="",
+                     preBackup=False, unproven=False)()
+        assert review.status_code == 428, review.json
+        assert ("This firmware is marked lab-only: its transmissions are for an authorized, "
+                "controlled lab only.") in review.json["consequences"]
+        assert finished(desk) == []
+
+
 def test_detect_chip_closes_the_connection_and_the_next_start_is_not_stale():
     with desktop() as desk:
         desk.manager.get_device("USB-A").connected = True
