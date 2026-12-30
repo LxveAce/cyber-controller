@@ -347,8 +347,6 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
                  else None if isinstance(job, (Backup, Erase)) else known.file)
 
     record = _module_of(how.with_).BACKEND
-    if unsaid := _to_confirm(request, record, build):
-        return unsaid
     if isinstance(job, Firmware) and job.pre_backup and record.name != "esptool":
         return Refused("A pre-flash backup needs an esptool serial port. Nothing was written.",
                        "no backup")
@@ -383,6 +381,9 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         if isinstance(step, Refused) and step is not last:
             return step
         steps.append(step)
+    # Last, so that no yes is asked for a job that is refused all the same.
+    if unsaid := _to_confirm(request, record, build):
+        return unsaid
     declared = board.flash_chip if board else None
     size = declared.size_mb if declared else None
     return Plan(
@@ -426,7 +427,7 @@ def _made(record: Backend, asked: Asked) -> Planned | Refused:
     return planner(asked)
 
 
-def _to_confirm(request: Request, record: Backend, build: object) -> Refused | None:
+def _to_confirm(request: Request, record: Backend, build: Build | None) -> Refused | None:
     """The first danger of the request that the person has not said yes to. Each can be: the same
     request with the word goes on."""
     job, port = request.job, getattr(request.target, "port", "")
@@ -454,7 +455,7 @@ def _to_confirm(request: Request, record: Backend, build: object) -> Refused | N
         case PiImage() | SystemImage() | TailsImage():
             asks[Confirm.ERASES_DRIVE] = "This overwrites the entire selected drive."
     # Outside the cases, so that no job can write an unchecked file without the question.
-    if isinstance(build, Build) and build.not_checked:
+    if build and build.not_checked:
         asks[Confirm.UNVERIFIED_IMAGE] = build.not_checked
     return next((
         Refused(words, "not shown" if word is Confirm.UNPROVEN_TOOL else "not confirmed", ask=word)
