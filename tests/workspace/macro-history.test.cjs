@@ -102,11 +102,18 @@ test("two presses of Play start one run", async t => {
   await status("Checked on COM8.");
   const box = await play.getByRole("button", {name: "Play · READ"}).boundingBox();
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  const plays = () => view.invokes.filter(item => item.id === "macros.play").length;
   await view.page.touchscreen.tap(x, y);
   await view.page.touchscreen.tap(x, y);
   await status("“Quiet” started on COM8.");
+  // A short macro can be over before the second press of a double press lands.
+  await view.page.touchscreen.tap(x, y);
   await until(async () => (await wire()).COM8.length === 1);
-  assert.equal(view.invokes.filter(item => item.id === "macros.play").length, 1);
+  assert.equal(plays(), 1);
+  // Meant to be played again, it plays again without another check.
+  await press("Play · READ");
+  await until(async () => (await wire()).COM8.length === 2);
+  assert.equal(plays(), 2);
 });
 
 test("a value is asked for, sent, and shown nowhere", async t => {

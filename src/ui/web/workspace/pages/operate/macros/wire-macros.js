@@ -10,6 +10,8 @@
   const STOP = "macros.stop";
   const RUNS = "macros.runs";
   const SPEEDS = [0.25, 0.5, 1, 2, 4, 10];
+  // A short macro is over before a double press ends, and its second press would play it again.
+  const REST_MS = 1000;
   const CHECK = "Check the macro on this board to see what each step does.";
 
   const label = send => [...send.dangerClass, ...send.qualifiers].join(" · ");
@@ -23,6 +25,7 @@
     let asked = null;
     let reading = null;
     let busy = false;
+    let rest = null;
     let closed = false;
 
     function add(parent, tag, text = "", style = "") {
@@ -85,7 +88,7 @@
       const why = blocked();
       off(check, why || context.registry.reason(READ, context));
       const send = reading?.send;
-      off(play, why || (!reading ? CHECK : !send ? "Fill in every value and check again."
+      off(play, why || (rest !== null ? "It was just started." : !reading ? CHECK : !send ? "Fill in every value and check again."
         : context.registry.reason(send.id, context)));
       play.textContent = send ? "Play · " + label(send) : "Play";
       off(stop, context.registry.reason(STOP, context));
@@ -163,6 +166,12 @@
       say("Starting “" + name + "”…");
       const outcome = await context.attempt(send.id, sent);
       if (closed) return;
+      if (outcome.state !== "refused") {
+        rest = doc.defaultView.setTimeout(() => {
+          rest = null;
+          draw();
+        }, REST_MS);
+      }
       if (outcome.state === "done") {
         say("“" + name + "” started on " + sent.port + ". History shows how it ends.");
       } else if (outcome.state === "refused") {
@@ -215,6 +224,7 @@
       },
       unmount() {
         closed = true;
+        doc.defaultView.clearTimeout(rest);
         doc.removeEventListener("macroPlayable", take);
         unwatch?.();
         root.replaceChildren();
