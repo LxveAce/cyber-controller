@@ -1,10 +1,8 @@
 """Registered inputs only. A passive observer shares the web connection."""
 
-from contextlib import ExitStack
-
 from flask import abort
 
-from src.core import safety, stop_gate
+from src.core import safety
 from src.core.device_manager import PortState
 from src.core.port_arbitration import canonical_port
 
@@ -51,27 +49,27 @@ def _reason(field, row, owners, status, inputs):
 
 
 def _start(field, source, port, stopped):
-    if _connection_reason(field, port):
-        abort(409)
     # BoardSource.start returns the existing run when another caller wins.
     # Keep its observer lock through admission and the final owner check.
-    # A survey takes the gate before this lock. The other order could hold up both for ever.
-    with ExitStack() as gate:
-        late = gate.enter_context(stop_gate.beginning(stopped))
-        with source._lock:
-            if source.status()["running"]:
+    with source._lock:
+        if source.status()["running"] or _connection_reason(field, port):
+            abort(409)
+        if stopped():
+            abort(409, description=safety.STOPPED_FIRST.format("board feed"))
+        result = source.start(None, {"ports": [port]})
+        if result.get("running"):
+            if result["session_id"] is not None or tuple(result["ports"] or ()) != (port,):
                 abort(409)
-            if late:
+            # A start can take longer than STOP ALL waits, so it is not made under the gate, and
+            # asks again once it can be found: a press since then ends it. A survey asks for the
+            # gate before this lock, so asking for the gate here could hold up both for ever.
+            if stopped():
+                source.stop()
                 abort(409, description=safety.STOPPED_FIRST.format("board feed"))
-            result = source.start(None, {"ports": [port]})
-            gate.close()
-            if result.get("running"):
-                if result["session_id"] is not None or tuple(result["ports"] or ()) != (port,):
-                    abort(409)
-                if _connection_reason(field, port):
-                    source.stop()
-                    abort(409)
-            return result
+            if _connection_reason(field, port):
+                source.stop()
+                abort(409)
+        return result
 
 
 def bind(services):

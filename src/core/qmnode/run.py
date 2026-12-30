@@ -55,12 +55,12 @@ class ScannerRun:
                 self._stopped = stopped
                 mine = self._request = dict(request)
                 self._session_id = session_id
-                self._running = True
-                self._halt.clear()
-                self._wake.clear()
                 self._plans = {}
                 self._states = {}
-                self._unsubscribe = self._links.on_record(self._on_record)
+                self._halt.clear()
+                self._wake.clear()
+                self._running = True
+            self._unsubscribe = self._links.on_record(self._on_record)
         self._reconcile()
         with self._lock:
             # A stop can come before there is a worker for it to end.

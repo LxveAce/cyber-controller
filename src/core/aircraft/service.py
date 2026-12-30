@@ -115,24 +115,29 @@ class AircraftService:
                 receiver_id = ""
             if not isinstance(receiver_id, str) or len(receiver_id) > 64:
                 return {"ok": False, "reason": "Invalid receiver."}
+            worker, stop = self._thread, self._stop
+            if worker is None:
+                stop = threading.Event()
+                feed = Feed(self._owner, self._position, settings, stop,
+                            self._batch, self._set_state)
+                worker = threading.Thread(target=self._run, args=(feed, source, receiver_id),
+                                          name="aircraft", daemon=True)
+            drive = None if viewer else _Drive(session_id, time.time() if self._thread else 0)
             with stop_gate.beginning(stopped) as late:
                 if late:
                     return _overtaken("aircraft source")
+                begins = self._thread is None
+                self._stop, self._thread = stop, worker
                 if viewer:
                     self._viewer = True
                 else:
-                    self._drive = _Drive(session_id, time.time() if self._thread else 0)
-                if self._thread is None:
-                    self._tracker = AircraftTracker()
-                    self._frames = LiveRing(20_000)
-                    self._stop = threading.Event()
-                    self._state = "starting"
-                    self._source, self._receiver = source, receiver_id
-                    feed = Feed(self._owner, self._position, settings, self._stop,
-                                self._batch, self._set_state)
-                    self._thread = threading.Thread(target=self._run, name="aircraft", daemon=True,
-                                                    args=(feed, source, receiver_id))
-                    self._thread.start()
+                    self._drive = drive
+            if begins:
+                self._tracker = AircraftTracker()
+                self._frames = LiveRing(20_000)
+                self._state = "starting"
+                self._source, self._receiver = source, receiver_id
+                worker.start()
             return self.status()
 
     def _run(self, feed, source, receiver_id):
@@ -309,6 +314,8 @@ class AircraftService:
         return self._thread is not None
 
     def cancel_all(self):
+        # A start holds the lock until its worker runs, and the worker must find the stop then.
+        self._stop.set()
         self._detach(viewer=True, drive=True)
 
     def close(self):

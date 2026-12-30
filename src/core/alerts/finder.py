@@ -266,10 +266,11 @@ class Finder:
         ALL since then raises StoppedFirst."""
         if not isinstance(key, str) or not key.strip() or len(key) > 160:
             raise ValueError("a device key is required")
-        with self._lock, stop_gate.beginning(stopped) as late:
-            if late:
-                raise StoppedFirst
-            self._reset(Radio("", "", key.strip().upper()), time())
+        with self._lock:
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise StoppedFirst
+                self._reset(Radio("", "", key.strip().upper()), time())
             return self.read(0)
 
     def begin(self, radio: Radio, *, stopped: Admission | None = None) -> Look:
@@ -279,17 +280,17 @@ class Finder:
         if radio.kind not in ("wifi", "bluetooth") or radio.kind == "wifi" and radio.address_type:
             raise ValueError("a Wi-Fi or Bluetooth device is required")
         radio = replace(radio, address=mac(radio.address))
-        with self._lock, stop_gate.beginning(stopped) as late:
-            if late:
-                raise StoppedFirst
-            now = time()
-            if self.radio is not None:
-                if not self.radio.fits(radio):
-                    raise Following(self.radio)
-                return self.look(now=now)
-            row = self._row(radio)
+        with self._lock:
+            now, going = time(), self.radio is not None
+            row = None if going else self._row(radio)
             first = self._first(row, now) if row else []
-            self._reset(radio.filled(row["radio"]) if first else radio, now)
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise StoppedFirst
+                if not going:
+                    self._reset(radio.filled(row["radio"]) if first else radio, now)
+            if going and not self.radio.fits(radio):
+                raise Following(self.radio)
             self._follow(row, first, now)
             return self.look(now=now)
 

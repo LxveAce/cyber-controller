@@ -548,8 +548,12 @@ class Captures:
             with stop_gate.beginning(stopped) as late:
                 if late:
                     raise Busy(safety.STOPPED_FIRST.format("packet capture"))
+                before, self.latest = self.latest, run
+            try:
                 run.thread.start()
-                self.latest = run
+            except RuntimeError:
+                self.latest = before
+                raise
             return run
 
     def status(self, owner):
@@ -624,7 +628,7 @@ class Captures:
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
         run = self.latest
-        return run is not None and run.thread.is_alive()
+        return run is not None and (run.thread.ident is None or run.thread.is_alive())
 
     def cancel_all(self):
         with self.lock:

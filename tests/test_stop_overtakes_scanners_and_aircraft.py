@@ -9,21 +9,20 @@ from __future__ import annotations
 import secrets
 import threading
 from collections.abc import Callable
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 pytest.importorskip("flask")
 
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
 from src.core import safety, stop_gate
 from src.core.aircraft import service as aircraft
-from src.core.alerts import recon
 from src.core.qmnode import link
 from src.core.qmnode.run import ScannerRun
 from src.core.stop_order import Admission
@@ -629,44 +628,18 @@ way("board feed, by its port")(board_feed(
     lambda row: fleet_rig.HOME + "?pane=terminal&device=" + row["id"]))
 
 
-def test_a_survey_and_a_page_can_ask_for_the_board_feed_together():
-    """A survey takes the gate and then the feed's lock. A page that took them the other way
-    round would hold up every later start for ever."""
-    with fleet_rig.desktop() as d:
-        in_gate, at_gate = threading.Event(), threading.Event()
-        gate, start = stop_gate._gate, d.source.start
-
-        class Gate:
-            def __enter__(self):
-                if threading.current_thread() is asking:
-                    at_gate.set()
-                assert gate.acquire(timeout=WAIT)
-
-            def __exit__(self, *_):
-                gate.release()
-
-        def survey_start(session, request):
-            in_gate.set()
-            assert at_gate.wait(WAIT)
-            return start(session, request)
-
+def test_a_page_does_not_wait_for_another_start_to_take_the_board_feed():
+    """A survey holds the gate as it waits for the feed's lock. A page that waited for the gate
+    with that lock held would keep both for ever."""
+    with fleet_rig.desktop() as d, ThreadPoolExecutor(1) as pool:
         event = fleet_rig.event_for(d)
         row = fleet_rig.post(d, event).json["result"]["devices"][0]
         event |= dict(id="inventory.passiveSelection", request={"device": row["id"]})
-        answers = []
-        asking = threading.Thread(
-            daemon=True, target=lambda: answers.append(fleet_rig.post(d, event)))
-        survey = threading.Thread(daemon=True, target=lambda: recon._Boards(
-            d.field, "survey", (row["port"],)).start(lambda: False))
-        with (patch.object(stop_gate, "_gate", Gate()),
-              patch.object(d.source, "start", survey_start)):
-            survey.start()
-            assert in_gate.wait(WAIT)
-            asking.start()
-            survey.join(3 * WAIT)
-            asking.join(3 * WAIT)
-            assert not survey.is_alive() and not asking.is_alive()
-        assert answers[0].status_code == 409 and d.source.status()["session_id"] == "survey"
+        with stop_gate.beginning(None):
+            asking = pool.submit(fleet_rig.post, d, event)
+            wait([asking], 5)
+            at_once = asking.done()
+        assert at_once and asking.result(WAIT).status_code == 200
 
 
 # A hunt.
@@ -762,10 +735,105 @@ def test_after_the_press_its_end_answers_and_the_same_start_begins(door):
 
 
 def test_only_the_ask_at_the_start_holds_it_back(door):
-    with patch.object(stop_gate, "beginning", lambda stopped: nullcontext(False)):
+    with patch.object(Admission, "__call__", lambda _: False):
         answer = door.start(stopped=True)
 
     assert answer.status_code == 200, answer.json
+
+
+# A start whose device, lock or thread is slow while it begins.
+
+class Stall:
+    """Holds up the calls of *name* on *owner* that are *meant*, until it is let go."""
+
+    def __init__(self, owner, name, meant=lambda *_: True):
+        self.reached, self.go = threading.Event(), threading.Event()
+        call = getattr(owner, name)
+
+        def held(*args, **options):
+            if meant(*args):
+                self.reached.set()
+                assert self.go.wait(WAIT)
+            return call(*args, **options)
+        self.patch = patch.object(owner, name, held)
+
+
+def worker(name):
+    return lambda field: Stall(threading.Thread, "start", lambda thread: thread.name == name)
+
+
+#: The way in, where it stalls, and whether STOP ALL then finds the work begun. Otherwise the
+#: start is refused.
+STALLS = {
+    "the link's listeners": (
+        "scanner run", lambda field: Stall(field.service("scanners")._links, "on_record"), True),
+    "the receiver's feed": (
+        "aircraft source, page", lambda field: Stall(aircraft, "Feed"), False),
+    "the receiver's thread": ("aircraft source", worker("aircraft"), True),
+    "the capture's thread": ("packet capture", worker("local-capture"), True),
+    "the boards' reports": (
+        "board feed", lambda field: Stall(field.ingestor.feed, "on"), False),
+    "the reports of one port": (
+        "board feed, by its port", lambda field: Stall(field.ingestor.feed, "on"), False),
+    "the older hunt's answer": (
+        "hunt", lambda field: Stall(field.service("finder"), "read"), True),
+    "the radios nearby": (
+        "hunt, page", lambda field: Stall(field.service("finder"), "_row"), False),
+    "the hunt's answer": (
+        "hunt, page", lambda field: Stall(field.service("finder"), "look"), True),
+}
+
+
+@pytest.mark.parametrize(("name", "stalled", "begun"), STALLS.values(), ids=STALLS)
+def test_a_start_that_stalls_holds_up_no_stop_and_does_not_outlive_it(
+        request, name, stalled, begun):
+    with DOORS[name](request) as door, ThreadPoolExecutor(1) as pool:
+        field = door.client.application.extensions["cc_field"]
+        send, asked = Sender(door.client.application, door.client), door.ask()
+        stall = stalled(field)
+        with stall.patch:
+            starting = pool.submit(door.request, asked)
+            assert stall.reached.wait(WAIT)
+            try:
+                if free := stop_gate._gate.acquire(timeout=5):
+                    stop_gate._gate.release()
+                    send._stop_all()
+            finally:
+                stall.go.set()
+            answer = starting.result(WAIT)
+        assert free, "the start kept STOP ALL waiting"
+        settle(field)
+        door.over()
+
+        assert (door.service in send.answers[0].get_json().get("field_stopped", [])) == begun
+        if not begun:
+            refused(answer, safety.STOPPED_FIRST.format(door.noun))
+        assert not door.running()
+
+
+def test_a_receiver_told_to_stop_as_its_thread_starts_finds_the_stop(heard):
+    stall = worker("aircraft")(None)
+    with stall.patch, ThreadPoolExecutor(2) as pool:
+        starting = pool.submit(heard.air.start_viewer, "auto")
+        assert stall.reached.wait(WAIT)
+        ending = pool.submit(heard.air.cancel_all)
+        try:
+            found = heard.air._stop.wait(5)
+        finally:
+            stall.go.set()
+        starting.result(WAIT)
+        ending.result(WAIT)
+
+    assert found and not heard.air.running()
+
+
+def test_a_capture_whose_thread_cannot_start_is_not_running():
+    with packets.capture() as (_, _, service, _):
+        with (patch.object(threading.Thread, "start", side_effect=RuntimeError),
+              pytest.raises(RuntimeError)):
+            service.start("owner", Mock(), "udp")
+
+        assert not service.running() and service.latest is None
 
 
 @pytest.mark.parametrize(("path", "starts", "stops"), [
