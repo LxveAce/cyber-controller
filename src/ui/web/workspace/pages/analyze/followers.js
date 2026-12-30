@@ -170,10 +170,11 @@
         selection.textContent = row ? row.device + ' · Persistence ' + row.persistence : ignore.title;
         if (event.status === 'loading') return;
         const { offset, devices: { total, rows } } = result;
-        summary.textContent = total ? (offset + 1) + '–' + (offset + rows.length) + ' of ' + total +
+        const message = total ? (offset + 1) + '–' + (offset + rows.length) + ' of ' + total +
           ' meeting the minimum. ' + event.matched + ' visible on this page.' +
           (event.matched ? '' : ' Filters or ignored devices hide every row on this page.') :
           'No sightings meet the minimum. 0 visible on this page.';
+        if (summary.textContent !== message) summary.textContent = message;
         table.hidden = !event.matched;
       }
 

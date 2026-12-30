@@ -23,6 +23,7 @@ const config = { server: 'tests.workspace.test_followerspage', path, init: () =>
     timers.clear();
     for (const fn of due) fn();
   };
+  window.timerCount = () => timers.size;
   window.visible = value => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: !value });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -200,6 +201,9 @@ test('keyboard, local filters, personal devices and display changes', async t =>
   await shown(0);
   await button('Restore Sample C').click();
   await shown(1);
+  assert.equal(await cells.first().textContent(), 'Sample C');
+  assert.equal(await pane.locator('[aria-selected=true]').count(), 0);
+  assert.ok(await ignore.isDisabled());
   await button('Clear filter').click();
   await shown(6);
   await button('Windows').click();
@@ -332,17 +336,44 @@ async function release(page, held) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
 }
 
+test('a refresh that finishes in a hidden tab waits for visibility before polling again', async t => {
+  const view = await open(t, config);
+  const { page } = view;
+  const { shown, button } = controls(page);
+  await shown(6);
+  await view.tell('later');
+  const poll = view.hold(i => i.id === command);
+  await button('Refresh sightings').click();
+  await poll.arrived;
+  await page.evaluate(() => visible(false));
+  const before = await page.evaluate(() => timerCount());
+  await release(page, poll);
+  await shown(4);
+  assert.equal(await page.evaluate(() => timerCount()), before);
+  await view.tell('expire');
+  await page.evaluate(() => visible(true));
+  await shown(0);
+  assert.equal(view.invokes.length, 3);
+  check(view);
+});
+
 test('polling, manual and palette refresh share one page and stop on failure or close', async t => {
   const view = await open(t, config);
   const { page } = view;
   const { pane, cells, button, shown, slider } = controls(page);
   await shown(6);
   await slider.focus();
+  await pane.locator('[role=status]').filter({ hasText: 'visible on this page' }).evaluate(status => {
+    window.statusWrites = 0;
+    new MutationObserver(records => { window.statusWrites += records.length; })
+      .observe(status, { childList: true, characterData: true, subtree: true });
+  });
   const poll = view.hold(i => i.id === command);
   await page.evaluate(() => advance());
   await poll.arrived;
   await page.evaluate(() => { advance(); advance(); });
   await release(page, poll);
+  assert.equal(await page.evaluate(() => statusWrites), 0);
   assert.ok(await slider.evaluate(el => el === document.activeElement));
   assert.equal(view.invokes.length, 2);
   await page.evaluate(() => { visible(false); advance(); });
