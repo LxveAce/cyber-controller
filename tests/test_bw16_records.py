@@ -1,0 +1,120 @@
+"""A BW16's plain answers are frozen records, and the rows of its scan keep the dict that says
+why a row may not be the board's.
+"""
+from __future__ import annotations
+
+import dataclasses
+import logging
+
+import pytest
+
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.observe.feed import AtClose
+from src.core.serial_handler import _CappedLine
+from src.core.target_ingest import TargetIngestor
+from src.protocols import bw16, events
+from src.protocols.base import ParsedEvent
+from src.protocols.events import BoardSaid, Event, LineKind, Sighting, TextLine
+
+
+class FakeConnection:
+    """A connection as far as the ingestor uses one. It opens no port."""
+
+    is_connected = True
+    port = "SYNTHETIC_BW16"
+
+    def __init__(self) -> None:
+        self.callbacks = []
+
+    def on_line(self, callback) -> None:
+        self.callbacks.append(callback)
+
+    def remove_line_callback(self, callback) -> None:
+        self.callbacks.remove(callback)
+
+
+def through(*lines: str) -> tuple[list[Event], list[tuple]]:
+    """What a listener on the feed and what an observer is handed for *lines*."""
+    got, seen, connection = [], [], FakeConnection()
+    ingestor = TargetIngestor(TargetPool(EventBus()))
+    try:
+        ingestor.feed.on(lambda event, heard: got.append(event), Event, name="a test's mailbox",
+                         queue=256, at_close=AtClose.DROP)
+        ingestor.add_event_observer(
+            lambda event, port: seen.append((event.event_type, dict(event.data))))
+        ingestor.attach(connection, bw16.BW16Protocol())
+        for line in lines:
+            for callback in list(connection.callbacks):
+                callback(line)
+        assert ingestor.feed.idle(10.0), "the mailbox never emptied"
+    finally:
+        ingestor.close()
+    return got, seen
+
+
+# Each line, the name of the record it gives, its fields and its old name. The class is looked
+# up when its case runs, so one that is missing fails its own case.
+CASES = [
+    ("[ERROR] Unknown command: AT", "TaggedError",
+     dict(ok=False, tag="ERROR", message="Unknown command: AT"), "status"),
+    ("[error]", "TaggedError", dict(ok=False, tag="ERROR", message=None), "status"),
+    ("[SCAN] Starting...", "TaggedLine", dict(tag="SCAN", message="Starting..."), "info"),
+    ("[SCAN] Results:", "TaggedLine", dict(tag="SCAN", message="Results:"), "info"),
+    ("[sys]", "TaggedLine", dict(tag="SYS", message=None), "info"),
+    ("OK", "Answered", dict(ok=True, message=None), "status"),
+    ("ok: scanning", "Answered", dict(ok=True, message="scanning"), "status"),
+    ("ERROR: invalid index", "Answered", dict(ok=False, message="invalid index"), "status"),
+    ("rltk_wlan_init", "TextLine", dict(text="rltk_wlan_init", kind=LineKind.INFO), "info"),
+]
+
+
+@pytest.mark.parametrize("line, kind, fields, old", CASES, ids=[case[0] for case in CASES])
+def test_a_line_gives_its_record_with_these_fields_once(line, kind, fields, old):
+    (made,), (seen,) = through(line)
+    assert type(made) is getattr(bw16, kind)
+    assert {field.name: getattr(made, field.name) for field in dataclasses.fields(made)} == fields
+    # Neither a sighting nor what a board says of itself: no lamp and no gate rests on it.
+    assert not isinstance(made, (Sighting, BoardSaid))
+    # A key the line did not fill is left out for the old readers, as it always was.
+    assert seen == (old, {"message" if name == "text" else name: value
+                          for name, value in fields.items()
+                          if value is not None and name != "kind"})
+
+
+def test_a_row_and_a_doubt_keep_the_dict_that_says_why():
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    made = [parser.parse_line(line) for line in (
+        "[SCAN] Results:", "0: Home (CH 1, RSSI -42)", "1: Cut", "2: Lab (CH 44, RSSI -46)")]
+    assert [type(event) for event in made[1:]] == [ParsedEvent] * 3
+    broken = {"reason": "broken", "numbers": [], "names": []}
+    assert made[2].data == {"run": 1, "doubt": [broken]}
+    assert made[3].data["doubt"] == [broken]
+
+
+def test_a_line_longer_than_a_record_holds_gives_nothing_and_a_short_one_its_text():
+    made, seen = through(_CappedLine("x" * 65_537), _CappedLine("x" + " " * 65_536),
+                         _CappedLine("x" * 80))
+    assert made == [TextLine(text="x" * 80, kind=LineKind.INFO)]
+    assert type(made[0].text) is str
+    assert seen == [("info", {"message": "x" * 80})]
+
+
+def test_a_line_too_long_to_keep_still_makes_its_scan_doubtful():
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    assert parser.parse_line("x" * 65_537) is None
+    parser.parse_line("[SCAN] Results:")
+    row = parser.parse_line("0: Home (CH 1, RSSI -42)")
+    assert [doubt["reason"] for doubt in row.data["doubt"]] == ["still_listing"]
+
+
+@pytest.mark.parametrize("head", ["[ERROR] ", "[SYS] ", "ERROR: "])
+def test_an_answer_past_the_bound_costs_that_line_alone_and_is_logged(head, monkeypatch, caplog):
+    # Each refusal is logged once in a run of the app, and another case may have met this one.
+    monkeypatch.setattr(events, "_told", set())
+    with caplog.at_level(logging.ERROR):
+        made, _seen = through(head + "x" * 65_537, "next")
+    assert [event.data for event in made] == [{"message": "next"}]
+    (told,) = [entry.getMessage() for entry in caplog.records]
+    assert told.startswith("bw16 gave no ")

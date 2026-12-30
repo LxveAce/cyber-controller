@@ -10,6 +10,7 @@ pytest.importorskip("src.protocols")
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent  # noqa: E402
 from src.protocols.bw16 import BW16Protocol  # noqa: E402
+from src.protocols.events import LineKind, TextLine  # noqa: E402
 
 #: What a row printed with no scan list open carries.
 OUTSIDE = {"reason": "outside", "numbers": [], "names": []}
@@ -204,8 +205,9 @@ def test_parse_boot_noise_is_info(proto: BW16Protocol, line: str) -> None:
     event = proto.parse_line(line)
     assert event is not None
     assert event.event_type == "info"
-    assert event.data["message"] == line
-    assert event.raw == line
+    assert event.data == {"message": line}
+    # A record holds no line. The reader of the port hands the line on beside it.
+    assert event == TextLine(text=line, kind=LineKind.INFO)
 
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t", "\n", "  \r\n"])

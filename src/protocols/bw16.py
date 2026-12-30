@@ -41,10 +41,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Annotated
 
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.events import _LINE, Event, Length, LineKind, TextLine, record
 
 # On RTL8720DN hardware the Vampire firmware prints channel and RSSI even for a hidden network.
 # The SSID can be empty or contain spaces.
@@ -87,6 +89,39 @@ _OUTSIDE = {"reason": "outside", "numbers": [], "names": []}
 _MOST_NAMES = 256
 #: What a doubtful run says once the names of its older rows went.
 _NAMES_WENT = {"reason": "names_went", "numbers": [_MOST_NAMES], "names": []}
+
+_Text = Annotated[str, Length(0, _LINE)]
+
+
+@record
+class TaggedError(Event):
+    """The board says something failed, behind its error tag."""
+
+    OLD = "status"
+    OLD_KEYS = {"ok": "ok", "tag": "tag", "message": "message"}
+    ok: bool
+    tag: _Text
+    message: _Text | None
+
+
+@record
+class TaggedLine(Event):
+    """A line behind any other tag."""
+
+    OLD = "info"
+    OLD_KEYS = {"tag": "tag", "message": "message"}
+    tag: _Text
+    message: _Text | None
+
+
+@record
+class Answered(Event):
+    """A bare answer to a command: OK, or ERROR with what the board said of it."""
+
+    OLD = "status"
+    OLD_KEYS = {"ok": "ok", "message": "message"}
+    ok: bool
+    message: _Text | None
 
 
 @dataclass
@@ -184,13 +219,14 @@ class BW16Protocol(BaseProtocol):
         self._head_expected = True
         self._still_listing = False
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | ParsedEvent | None:
         """Parse a single BW16 serial output line.
 
-        Returns an ``ap_found`` event for a recognised scan-list entry, a
-        ``status`` event for ``OK`` / ``ERROR`` acknowledgements, and an
-        ``info`` event for any other non-empty line (boot / SDK noise, unknown
-        output). Blank lines return ``None``.
+        Returns an ``ap_found`` event for a recognised scan-list entry, an
+        :class:`Answered` or :class:`TaggedError` for ``OK`` / ``ERROR``
+        acknowledgements, a :class:`TaggedLine` for a line behind another tag, and a
+        :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
+        output). A blank line, and one longer than its record holds, return ``None``.
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
@@ -202,6 +238,7 @@ class BW16Protocol(BaseProtocol):
         ``{reason, numbers, names}`` (see :class:`_Run`). The line that first makes a run
         doubtful without being a row gives a ``scan_doubt`` event with ``run`` and ``doubt``.
         """
+        whole = line
         line = line.strip()
         if not line:
             return None
@@ -236,16 +273,10 @@ class BW16Protocol(BaseProtocol):
                     self._run.doubt("outside")
                 self._head_expected = False
             tag = m.group("tag").upper()
-            msg = m.group("msg").strip()
+            msg = m.group("msg").strip() or None
             if tag == "ERROR":
-                err: dict[str, object] = {"ok": False, "tag": tag}
-                if msg:
-                    err["message"] = msg
-                return ParsedEvent(event_type="status", data=err, raw=line)
-            info: dict[str, object] = {"tag": tag}
-            if msg:
-                info["message"] = msg
-            return ParsedEvent(event_type="info", data=info, raw=line)
+                return TaggedError.of("bw16", ok=False, tag=tag, message=msg)
+            return TaggedLine.of("bw16", tag=tag, message=msg)
 
         self._still_listing |= self._head_expected
         # A real row never splits: a line inside the list that is no row was cut from one.
@@ -256,14 +287,14 @@ class BW16Protocol(BaseProtocol):
         # Bare AT acknowledgement: OK / ERROR.
         m = _RE_STATUS.match(line)
         if m:
-            data: dict[str, object] = {"ok": m.group(1).upper() == "OK"}
-            detail = m.group(2).strip()
-            if detail:
-                data["message"] = detail
-            return ParsedEvent(event_type="status", data=data, raw=line)
+            return Answered.of("bw16", ok=m.group(1).upper() == "OK",
+                               message=m.group(2).strip() or None)
 
         # Everything else (RTL8720 boot banner, Ameba SDK noise, unknowns).
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("bw16", text=line if len(whole) <= _LINE else str(whole),
+                           kind=LineKind.INFO)
 
     @staticmethod
     def _ap_event(m: re.Match[str], line: str) -> ParsedEvent:
