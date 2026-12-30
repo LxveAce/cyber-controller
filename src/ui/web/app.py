@@ -291,6 +291,7 @@ def create_app(
     recon=None,
     clock: Callable[[], float] | None = None,
     analyzer_ingestor: Any = None,
+    observed: Any = None,
     field: Callable[..., field_wiring.FieldContext] | None = None,
 ) -> tuple[Flask, SocketIO]:
     """Return the Flask app and SocketIO server.
@@ -321,6 +322,8 @@ def create_app(
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
     analyzers = analysis_api.AnalyzerState(now=clock or time.monotonic)
     app.extensions["cc_analyzers"] = analyzers
+    if observed is not None:
+        app.extensions["cc_observed"] = observed
     accessories = AccessoryHealth(now=clock or time.monotonic)
     app.extensions["cc_accessory_health"] = accessories
     startup_port = app_settings.saved_serial_port()
@@ -6051,6 +6054,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
             auto_router=hub.router, sensing_model=hub.sensing, lifecycle=callbacks,
             availability=UpdateAvailability(owner.checker), ble_history=history,
             analyzer_ingestor=getattr(hub, "ingestor", None),
+            observed=getattr(hub, "store", None),
         )
         app.config["cc_hub"] = hub
         # The running app's build decides which GUI opens.

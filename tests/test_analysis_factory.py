@@ -3,6 +3,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import _build_web_runtime
+from src.ui.web.workspace.kit.web_context import OBSERVED, extension
 from tests.test_analysis_runtime import Stream
 
 
@@ -11,6 +12,7 @@ class Hub:
 
     def __init__(self, *_args, **_kwargs):
         self.ingestor = Stream()
+        self.store = object()
 
     def initialize(self, *, journal=None):
         pass
@@ -36,6 +38,9 @@ def test_factory_attaches_to_its_hub_and_detaches_on_close(monkeypatch, tmp_path
         host="127.0.0.1", port=12345, audit=None, desktop_token=None)
     hub = app.config["cc_hub"]
     try:
+        assert app.extensions["cc_observed"] is hub.store
+        with app.app_context():
+            assert extension(OBSERVED) is hub.store
         assert len(hub.ingestor.analyzers) == 1
         hub.ingestor.emit("ble_found", {"addr": "aa:bb:cc:dd:ee:ff", "rssi": -40})
         assert app.extensions["cc_analyzers"].ble.device_count == 1

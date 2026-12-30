@@ -3,6 +3,7 @@ and device manager.
 """
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +12,8 @@ from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm import EventBus, RouteUncertain, RoutingRule, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
+from src.core.observe.feed import AtClose
+from src.core.observe.store import Kind
 from src.core.stop_order import StopOrder
 from src.models.device import Device
 from src.models.target import Target, TargetType
@@ -161,3 +164,66 @@ def test_a_hub_told_nothing_of_a_flash_plans_the_board():
         hub.close()
 
     assert [(c.port, c.command) for c in plan.concrete] == [("COM7", "scanall")]
+
+
+class _SpeakingConn(_FakeConn):
+    """A connection that hands a line to whoever reads its port. It opens no port."""
+
+    def __init__(self, port: str) -> None:
+        super().__init__()
+        self.port = port
+        self.callbacks = []
+
+    def on_line(self, callback) -> None:
+        self.callbacks.append(callback)
+
+    def remove_line_callback(self, callback) -> None:
+        self.callbacks.remove(callback)
+
+    def feed(self, line: str) -> None:
+        for callback in tuple(self.callbacks):
+            callback(line)
+
+
+def _speaking(hub: CrossCommHub, port: str, firmware: str) -> _SpeakingConn:
+    hub.dm.add_device(Device(port=port, firmware=firmware))
+    conn = _SpeakingConn(port)
+    hub.dm._connections[port] = conn
+    hub._attach_ingestor(port, conn)
+    return conn
+
+
+def test_a_line_a_board_prints_is_a_row_of_the_live_store_until_the_hub_closes():
+    before = set(threading.enumerate())
+    hub = CrossCommHub(DeviceManager())
+    try:
+        worker, = (each for each in set(threading.enumerate()) - before
+                   if each.name == "feed live store")
+        state, = (each for each in hub.feed.handlers() if each.name == "live store")
+        assert (state.queue, state.at_close, state.raw) == (4096, AtClose.DROP, False)
+
+        board, guard = _speaking(hub, "PORT_A", "marauder"), _speaking(hub, "PORT_B", "halehound")
+        board.feed("AP: MyLab BSSID: DE:AD:BE:EF:00:11 Ch: 6 RSSI: -42")
+        board.feed("BLE: 02:00:00:00:00:01 Name: Watch RSSI: -60")
+        board.feed("Client: 11:22:33:44:55:66 AP: AA:BB:CC:DD:EE:FF")
+        # This parser reads a later line that names a device as a name heard on the air.
+        board.feed("-61 Device: Tag")
+        guard.feed("[GUARDIAN] ROGUE AP: EvilTwin | BSSID: 11:22:33:44:55:66 | CH: 6 | RSSI: -30")
+        assert hub.feed.idle(10)
+
+        ap = hub.store.row(Kind.AP, "DE:AD:BE:EF:00:11")
+        assert (ap.name, ap.channel, ap.rssi, ap.rogue) == ("MyLab", 6, -42, False)
+        assert [(each.port, each.firmware) for each in ap.seen_by] == [("PORT_A", "marauder")]
+        rogue = hub.store.row(Kind.AP, "11:22:33:44:55:66")
+        assert (rogue.name, rogue.rssi, rogue.rogue) == ("EvilTwin", -30, True)
+        assert [each.port for each in rogue.seen_by] == ["PORT_B"]
+        client, = hub.store.table(Kind.CLIENT).rows
+        assert (client.address, client.ap) == ("11:22:33:44:55:66", "AA:BB:CC:DD:EE:FF")
+        ble, = hub.store.table(Kind.BLE).rows
+        assert (ble.address, ble.name, ble.rssi) == ("02:00:00:00:00:01", "Watch", -60)
+        report, = hub.store.table(Kind.BLE_REPORT).rows
+        assert (report.label, report.rssi, report.port) == ("Tag", -61, "PORT_A")
+    finally:
+        hub.close()
+    worker.join(10)
+    assert not worker.is_alive()

@@ -29,6 +29,7 @@ class Service(Generic[S]):
 
 
 RECON: Service[Any] = Service("cc_recon", "survey service")
+OBSERVED: Service[Any] = Service("cc_observed", "live table")
 ANALYZERS: Service[Any] = Service("cc_analyzers", "live analysis")
 # Files a person staged in a document. `find(user, document_id, key)` gives a FileRef or None.
 STAGED: Service[Any] = Service("cc_staged", "file store")

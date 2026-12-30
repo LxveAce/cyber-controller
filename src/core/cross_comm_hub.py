@@ -17,7 +17,8 @@ from src.core.cross_comm import AutoRouter, EventBus, EventHistory, RouteUncerta
 from src.core.device_manager import DeviceManager, Origin, PortState, SendRefused
 from src.core.lifecycle import CallbackScope
 from src.core.node_link import NodeLink
-from src.core.observe.feed import EventFeed
+from src.core.observe.feed import AtClose, EventFeed
+from src.core.observe.store import ObservationStore
 from src.core.sensing_model import SensingModel
 from src.core.target_ingest import TargetIngestor
 
@@ -120,6 +121,9 @@ class CrossCommHub:
 
         self.ingestor = TargetIngestor(
             self.pool, captures=self.captures, devices=self.dm, journal=journal)
+        self.store = ObservationStore()
+        self.feed.on(self.store.take, *ObservationStore.TAKES, name="live store", queue=4096,
+                     at_close=AtClose.DROP)
 
         # CSI readings describe room occupancy. They are receive-only and must never create
         # targets.
