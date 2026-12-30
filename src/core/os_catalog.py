@@ -43,12 +43,7 @@ def _host_allowed(host: Optional[str]) -> bool:
 
 
 def _require_os_url(url: str) -> str:
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme.lower() != "https":
-        raise ValueError(f"refusing non-https OS URL: {url!r}")
-    if not _host_allowed(parts.hostname):
-        raise ValueError(f"refusing OS URL to non-allowlisted host {parts.hostname!r}")
-    return url
+    return fetch.require_url(url, purpose=fetch.Purpose.OS)
 
 
 @dataclass

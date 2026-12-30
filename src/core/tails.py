@@ -20,7 +20,6 @@ import os
 import re
 import subprocess
 import sys
-import urllib.parse
 from typing import Callable, Optional
 
 import requests
@@ -34,7 +33,6 @@ Line = Callable[[str], None]
 # Pin the Tails signing key fingerprint (re-verify cross-signatures out-of-band; keys can rotate).
 TAILS_SIGNING_KEY_FINGERPRINT = "A490D0F4D311A4153E2BB7CADBB802B258ACD84F"
 
-# Official Tails download hosts (SSRF allowlist for the best-effort metadata/image fetch).
 # Machine-readable "latest stable" feed used by the Tails installer (signed JSON).
 _LATEST_FEED = "https://tails.net/install/v2/Tails/amd64/stable/latest.json"
 
@@ -44,12 +42,7 @@ def _host_allowed(host: Optional[str]) -> bool:
 
 
 def _require_tails_url(url: str) -> str:
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme.lower() != "https":
-        raise ValueError(f"refusing non-https Tails URL: {url!r}")
-    if not _host_allowed(parts.hostname):
-        raise ValueError(f"refusing Tails URL to non-allowlisted host {parts.hostname!r}")
-    return url
+    return fetch.require_url(url, purpose=fetch.Purpose.TAILS)
 
 
 def verify_sha256(img_path: str, expected_sha256: str, on_line: Line,

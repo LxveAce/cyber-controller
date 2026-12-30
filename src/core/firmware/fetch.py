@@ -55,17 +55,26 @@ def allowed(host: str | None, *, purpose: Purpose) -> bool:
     return name in hosts.exact or name.endswith(hosts.suffixes)
 
 
+def require_url(url: str, *, purpose: Purpose) -> str:
+    """Return the HTTPS address Requests will use if its host is allowed."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("refusing empty/invalid download URL")
+    # Requests and urlsplit can disagree about where the host ends at a backslash.
+    prepared = requests.Request("GET", url).prepare().url
+    parts = urlsplit(prepared)
+    if parts.scheme != "https":
+        raise ValueError(f"refusing non-https URL scheme {parts.scheme!r}")
+    if not allowed(parts.hostname, purpose=purpose):
+        raise ValueError(f"refusing URL to non-allowlisted host {parts.hostname!r}")
+    return prepared
+
+
 def open_url(url: str, *, purpose: Purpose, headers: Mapping[str, str],
              timeout: float) -> requests.Response:
     """Check each destination before the GET. The caller closes the final response."""
     max_redirects = 10
     for _ in range(max_redirects + 1):
-        parts = urlsplit(url)
-        if parts.scheme != "https":
-            raise ValueError(f"refusing non-https URL scheme {parts.scheme!r}")
-        if not allowed(parts.hostname, purpose=purpose):
-            raise ValueError(f"refusing URL to non-allowlisted host {parts.hostname!r}")
-
+        url = require_url(url, purpose=purpose)
         response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)
         # Requests' is_redirect is false when a redirect has no Location.
         if response.status_code not in requests.models.REDIRECT_STATI:

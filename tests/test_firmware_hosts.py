@@ -81,12 +81,15 @@ def _serve(monkeypatch, *responses, **expected):
     return calls
 
 
-@pytest.mark.parametrize("target", ["https://archlinux.org/x", "http://github.com/x",
-                                    "//outside.example/x", None, "", "  "])
+@pytest.mark.parametrize("target", [
+    "https://archlinux.org/x", "http://github.com/x", "//outside.example/x", None, "", "  ",
+    r"https://evil.example\@github.com/x", r"//evil.example\@github.com/x",
+    r"https://evil.example\.kali.download/x",
+])
 def test_pi_release_stops_before_a_bad_redirect(monkeypatch, target):
     first = _answer(302, location=MIRROR)
     second = _answer(307, location=target)
-    calls = _serve(monkeypatch, first, second)
+    calls = _serve(monkeypatch, first, second, _answer())
     with pytest.raises(ValueError):
         sd._github_release_assets(REPO)
     assert calls == [(API, False), (MIRROR, False)]
@@ -179,6 +182,15 @@ def test_open_url_checks_the_first_address_and_keeps_its_purpose(monkeypatch):
     reply.close.assert_called_once()
 
 
+def test_open_url_uses_the_prepared_address_for_the_first_get(monkeypatch):
+    from src.core.firmware.fetch import Purpose, open_url
+
+    calls = _serve(monkeypatch, _answer())
+    url = "https://user@GitHub.com:443/release notes"
+    with open_url(url, purpose=Purpose.PI, headers={}, timeout=30):
+        assert calls == [("https://user@github.com:443/release%20notes", False)]
+
+
 @pytest.mark.parametrize("read, start, mirror, outside", [
     (sd.download_image, "github.com", "mirror.kali.download", "archlinux.org"),
     (os_catalog._http_get_json, "archlinux.org", "kali.download", "mirror.kali.download"),
@@ -186,12 +198,16 @@ def test_open_url_checks_the_first_address_and_keeps_its_purpose(monkeypatch):
     (tails._fetch_feed_json, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
     (tails.download_image, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
 ])
-@pytest.mark.parametrize("result", ["allowed", "outside", "http"])
+@pytest.mark.parametrize("result", ["allowed", "outside", "http", "ambiguous"])
 def test_image_and_metadata_redirects(monkeypatch, tmp_path, read, start, mirror, outside, result):
     url = f"https://{start}/file.img"
     hop = f"https://{mirror}/redirect"
-    target = {"allowed": f"https://{mirror}/file.img", "outside": f"https://{outside}/file.img",
-              "http": f"http://{mirror}/file.img"}[result]
+    target = {
+        "allowed": f"https://{mirror}/file.img",
+        "outside": f"https://{outside}/file.img",
+        "http": f"http://{mirror}/file.img",
+        "ambiguous": rf"https://evil.example\@{start}/file.img",
+    }[result]
     body = b'{"version":2}'
     calls = _serve(monkeypatch, _answer(302, location=hop), _answer(307, location=target),
                    _answer(200, body))

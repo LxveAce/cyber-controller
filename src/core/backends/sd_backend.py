@@ -26,7 +26,6 @@ import stat
 import subprocess
 import tempfile
 import threading
-import urllib.parse
 import uuid
 import zipfile
 from contextlib import ExitStack
@@ -57,15 +56,7 @@ def _host_allowed(host: Optional[str]) -> bool:
 
 
 def _require_allowed_url(url: str) -> str:
-    """Validate url is https to an allowlisted host; raise ValueError otherwise."""
-    if not isinstance(url, str) or not url:
-        raise ValueError("refusing empty/invalid download URL")
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme.lower() != "https":
-        raise ValueError(f"refusing non-https URL scheme {parts.scheme!r}: {url!r}")
-    if not _host_allowed(parts.hostname):
-        raise ValueError(f"refusing URL to non-allowlisted host {parts.hostname!r}: {url!r}")
-    return url
+    return fetch.require_url(url, purpose=fetch.Purpose.PI)
 
 
 def _safe_filename(name: str) -> str:
