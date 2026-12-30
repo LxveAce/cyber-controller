@@ -20,12 +20,10 @@ function parts(page) {
 }
 
 async function shot(page, name) {
-  if (!process.env.SURVEY_SHOTS) return;
-  for (const width of [1280, 390]) {
+  for (const width of process.env.SURVEY_SHOTS ? [390, 1280] : []) {
     await page.setViewportSize({width, height: 900});
     await page.screenshot({path: path.join(process.env.SURVEY_SHOTS, name + "-" + width + ".png")});
   }
-  await page.setViewportSize({width: 1280, height: 900});
 }
 
 async function ready(t, at = config.path) {
