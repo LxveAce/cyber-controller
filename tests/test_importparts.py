@@ -114,7 +114,8 @@ LARGE = csv(*(n % 3 > 0 for n in range(1500)))
 NOWHERE = csv(False, False)
 
 
-def test_an_import_is_the_same_drive_in_both_homes(tmp_path, survey, journal):
+def test_an_import_is_the_same_drive_in_both_homes(tmp_path, journal, survey):
+    assert survey.opened.journal == journal
     given = {FIRST: SMALL, TRACK: TRACK_HEADER.encode(), SECOND: LARGE, THIRD: NOWHERE}
     folder = SessionStore(tmp_path / "old", app_version="2.1.0")
     importer = Importer(folder, tmp_path / "imports")
@@ -199,7 +200,8 @@ def test_a_row_without_a_signal_is_in_no_part(survey):
     assert part.rows == 1 and placed(survey.folder, "observations") == [(1, None), (2, 1)]
 
 
-def test_a_chunk_is_kept_whole_or_not_at_all(survey, journal):
+def test_a_chunk_is_kept_whole_or_not_at_all(journal, survey):
+    assert survey.opened.journal == journal
     (first, some), (second, more) = original(FIRST, SMALL), original(SECOND, csv(1, 0, 1, 1))
     id = importing(survey, first, second)
     send(survey, id, first, some)
@@ -258,9 +260,10 @@ def test_the_last_chunk_sent_again_changes_nothing(survey):
         name, chunk, offset, token = args
         answer = survey.import_part(id, name, chunk, offset=offset, token=token)
         assert not answer.repeated
-        before = dump(survey.folder)
+        before, writes = dump(survey.folder), survey._writer.total_changes
         again = survey.import_part(id, name, chunk, offset=offset, token=token)
         assert again == replace(answer, repeated=True) and dump(survey.folder) == before
+        assert survey._writer.total_changes == writes
         refused(survey, ValueError, lambda: survey.import_part(
             id, name, chunk, offset=offset, token="another"))
     assert [(part.index, part.rows, part.state) for part in answer.session.parts] == [
@@ -346,12 +349,14 @@ def test_no_other_row_takes_the_number_of_a_row_that_was_not_sent(survey):
     send(survey, id, second, more, 4)
     nothing_else_goes_in()
     finish(survey, id)
+    nothing_else_goes_in()
     assert [row["name"] for row in survey.rows(id, OBSERVATIONS)] == [
         row.name for row in (*some, *more)]
     assert len(list(survey.rows(id, ALERTS))) == 2 and survey.check(id) == ()
 
 
-def test_an_import_is_hidden_until_it_is_finished(tmp_path, survey, journal):
+def test_an_import_is_hidden_until_it_is_finished(tmp_path, journal, survey):
+    assert survey.opened.journal == journal
     (first, some), (second, more) = original(FIRST, SMALL), original(SECOND, csv(True, True))
     id = importing(survey, first, second)
     send(survey, id, first, some)

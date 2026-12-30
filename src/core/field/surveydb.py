@@ -436,8 +436,8 @@ class _Drive:
         elsewhere would hide one that was never sent."""
         kind = self._connection.execute(
             "SELECT origin, row_policy FROM session WHERE n = ?", (self.n,)).fetchone()
-        if kind == ("import", "full") and not self.has_ended():
-            raise ValueError("an unfinished import takes observations only from its files")
+        if kind == ("import", "full"):
+            raise ValueError("an import takes observations only from its files")
 
     def import_rows(self, drive: DriveSession, name: str, offset: int,
                     rows: Sequence[tuple[bool, ReadyRow]]) -> None:
@@ -619,7 +619,7 @@ def _differences(connection: sqlite3.Connection, session: int) -> Iterator[str]:
             (session, stream)).fetchone()
         if head < highest:
             yield f"{entry.name}: last row number"
-    # An imported file can have a part and no rows, in a database where no stream has any.
+    # An imported file can have a part in a database that never had an observation.
     streams_kept = {entry.name: stream for entry, stream in found}
     yield from _part_differences(connection, session,
                                  streams_kept.get(survey_rows.selecting().name, 0))
