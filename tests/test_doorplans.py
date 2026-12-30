@@ -5,19 +5,26 @@ reason.
 """
 from __future__ import annotations
 
+import builtins
 import collections
+import io
 import json
+import os
 import re
+import socket
+import subprocess
+import sys
 from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
 import pytest
 
-from src.core import firmware_file
+from src.core import firmware_file, flash_badges
+from src.core.backends.sd_backend import DriveTarget
 from src.core.firmware import registry
 from src.core.firmware.backend import NoOptions, Planned, Program
-from src.core.firmware.backends import cc2538, esptool, nrfutil, uf2
+from src.core.firmware.backends import cc2538, drive, esptool, nrfutil, uf2
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import (
     Build,
@@ -29,21 +36,27 @@ from src.core.firmware.plan import (
     Port,
     Release,
     RunTool,
+    WriteDrive,
+    dry_run,
     resolve,
 )
 from src.core.firmware.request import (
     Confirm,
     Erase,
     Firmware,
+    OnDrive,
     OnPort,
     OnUf2Volume,
+    PiImage,
     Restore,
+    SystemImage,
+    TailsImage,
     ask,
 )
 from src.core.firmware.schema import How
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
-from tests.test_plan_equals_record import FLASH, SHA, _recorded, _registry, _unlike, _work_in
+from tests.test_plan_equals_record import DRIVE, FLASH, SHA, _recorded, _registry, _unlike, _work_in
 
 JOBS, BSL, NORDIC, DFU = (
     FLASH / "jobs", FLASH / "tools" / "bsl", FLASH / "tools" / "nordic", FLASH / "tools" / "dfu")
@@ -284,3 +297,226 @@ def test_a_named_uf2_board_is_not_told_what_it_is_told_today(folder, key, one):
     names = [file["name"] for file in record.listing_of(folder, case.listing).files]
     found = _unlike_the_record(folder, key, one.planned(*names, build=case.request.build))
     assert found and found == _meant(key)
+
+
+PI = "pwnagotchi"
+
+
+@pytest.mark.parametrize("target", [OnPort("COM7"), OnUf2Volume()], ids=["a port", "a volume"])
+@pytest.mark.parametrize("firmware, words, why", [
+    (PI, "SD_CARD", "sd card"), ("raspyjack", "NO_IMAGE", "no image"),
+    ("kali_arm", "NO_IMAGE", "no image")])
+def test_a_flash_of_an_sd_card_firmware_is_refused_with_no_question(target, firmware, words, why):
+    answer = resolve(ask(Firmware(firmware), target, work_id="w1"), Known(_registry()))
+    assert (answer.reason, answer.why, answer.ask) == (
+        f"Nothing was written. {getattr(drive, words)}", why, None)
+    if firmware == PI:
+        told = _stored(DFU)["sd-image/chip not read/full/no build named"].refused["message"]
+        assert answer.reason == told
+
+
+@pytest.mark.parametrize("name", ["SD_CARD", "NO_IMAGE", "NO_FLASHABLE_IMAGE"])
+def test_the_firmware_list_and_the_plan_have_the_same_words(name):
+    assert getattr(flash_badges, name) is getattr(drive, name)
+
+
+def _image(job, *, card=DRIVE, consent=(Confirm.ERASES_DRIVE,), known=None, **facts):
+    return resolve(ask(job, OnDrive(card), work_id="w1", consent=list(consent)),
+                   Known(known or _registry(), **facts))
+
+
+def _drive_case(case, *words: Confirm) -> Plan | Refused:
+    """The drive case *case* of the record, asked as it was, with *words* said yes to as well."""
+    asked, check = case.request, case.request.image_check
+    card = DriveTarget.from_card(record._card(asked.place))
+    consent = (*words, Confirm.ERASES_DRIVE) if check != "no confirmation" else words
+    if asked.job == "drive":
+        # The old writer took an image under the id of any firmware. A plan takes a Pi firmware's.
+        listed = tuple(Build(name, url=record._image_address(name)) for name in (
+            "one.img", "two.img.xz", "three.img.gz", "four.zip", "other.bin"))
+        return _image(PiImage(PI, asked.build), card=card, consent=consent,
+                      release=Release(listed))
+    not_checked = {
+        "no checksum": "This image was given with no SHA-256 to hold it to.",
+        "signature unavailable": "The signature of this image could not be checked."}.get(check, "")
+    path = f"C:\\Users\\someone\\{asked.file}"
+    job = (SystemImage(asked.file.rpartition(".")[0], local=path) if asked.job == "os"
+           else TailsImage(local=path))
+    return _image(job, card=card, consent=consent, file=Build(
+        asked.file, pin=None if check == "no checksum" else SHA, not_checked=not_checked))
+
+
+def _drive_cases() -> list:
+    return [case for case in _single_cases(JOBS) if case.request.job in ("drive", "os", "tails")]
+
+
+def test_the_images_of_the_record_go_to_the_drive_they_went_to():
+    cases = _drive_cases()
+    assert collections.Counter(case.request.job for case in cases) == {
+        "drive": 7, "os": 7, "tails": 9}
+    assert _counted(JOBS, {case.key: _drive_case(case) for case in cases}, {
+        "/other.bin/at drive one": "unsupported archive format",
+        "/nothing kept": "the network is out of reach",
+        "/another drive": "the chosen drive is 'drive one', not 'another drive'",
+        "/wrong size": "image changed after verification",
+        "/wrong digest": "image changed after verification|does not match the expected checksum",
+        "/missing file": "image not found",
+        "/tails.iso/at drive one": "must be a .img",
+    }) == {"equal": 9, "later": 8, "intended": 6}
+
+
+@pytest.mark.parametrize("check", ["no checksum", "signature unavailable"])
+def test_an_unverified_image_goes_on_with_a_yes(check):
+    case = next(case for case in _drive_cases() if case.request.image_check == check)
+    assert _drive_case(case).ask is Confirm.UNVERIFIED_IMAGE
+    assert not _unlike_the_record(JOBS, case.key, _drive_case(case, Confirm.UNVERIFIED_IMAGE))
+
+
+ONE = Release((Build("one.img", pin=SHA),))
+
+
+@pytest.mark.parametrize("job", [
+    PiImage(PI, "one.img", read_back=False), SystemImage("tails"), TailsImage()],
+    ids=["a Pi image", "a system image", "Tails"])
+def test_a_drive_plan_has_the_image_its_pin_and_the_whole_drive(job):
+    build = Build("one.img", url="https://github.com/a/one.img", size=5, digest="sha256:x", pin=SHA)
+    plan = _image(job, release=Release((build,)), file=build)
+    file, = plan.files
+    assert (file.role, file.name, file.url, file.size, file.digest) == (
+        "drive image", "one.img", build.url, 5, "sha256:x")
+    assert file.expect == Expect("drive image", sha256=SHA)
+    assert plan.write == WriteDrive(File("drive image"), DRIVE, job.read_back)
+
+
+@pytest.mark.parametrize("job, facts, reason, why", [
+    (PiImage("marauder", "one.img"), {"release": ONE},
+     "No SD card image here goes by marauder.", "no firmware"),
+    (PiImage("no_such", "one.img"), {"release": ONE},
+     "No SD card image here goes by no_such.", "no firmware"),
+    (SystemImage("tails"), {}, "The image to write is not known.", "no file"),
+    (TailsImage(), {}, "The image to write is not known.", "no file"),
+], ids=["not an SD card firmware", "no firmware", "a system image", "Tails"])
+def test_a_drive_image_that_is_not_known_is_refused_with_no_question(job, facts, reason, why):
+    for consent in ((), (Confirm.ERASES_DRIVE,)):
+        answer = _image(job, consent=consent, **facts)
+        assert answer == Refused(f"Nothing was written. {reason}", why)
+        assert not _work_in(answer)
+
+
+def test_an_image_the_release_has_not_is_told_with_its_list_before_the_question():
+    answer = _image(PiImage(PI, "two.img"), consent=(), release=ONE)
+    assert (answer.why, answer.ask) == ("choose a build", None)
+    assert [image.name for image in answer.choose_from] == ["one.img"]
+
+
+def test_a_pi_firmware_whose_file_cannot_be_read_is_told_so():
+    error = registry.LoadError(Path("mine.json"), "flash", "is missing")
+    shelf = registry.Registry({}, (error,), frozenset())
+    assert _image(PiImage("mine", "one.img"), known=shelf, release=ONE) == Refused(
+        f"Nothing was written. {error.words()}", "unreadable")
+
+
+def test_a_pi_image_has_the_label_of_its_firmware_and_is_not_refused_for_it():
+    plan = _image(PiImage(PI, "one.img"), release=ONE, known=_with_profile(PI, danger="lab-only"))
+    assert isinstance(plan, Plan)
+    assert (plan.profile, plan.danger) == (PI, "lab-only")
+
+
+class _Opened(AssertionError):
+    pass
+
+
+OPENS_NOTHING = {
+    "a copy": (Firmware("whad_butterfly", board=MDK.board), OnUf2Volume(), False),
+    "a Pi image": (PiImage(PI, "one.img"), OnDrive(DRIVE), False),
+    "a system image": (SystemImage("tails"), OnDrive(DRIVE), False),
+    "Tails": (TailsImage(), OnDrive(DRIVE), False),
+    "an SD card firmware": (Firmware(PI), OnPort("COM7"), True)}
+
+
+@pytest.mark.parametrize("what", OPENS_NOTHING)
+def test_a_dry_run_of_either_way_opens_nothing(monkeypatch, what):
+    job, target, refused = OPENS_NOTHING[what]
+    request = ask(job, target, work_id="w1", consent=list(Confirm))
+    shelf = _registry()
+    release = Release((*MDK.release(MDK.file).builds, *ONE.builds))
+
+    def opened(*_args, **_kwargs):
+        raise _Opened
+
+    import serial
+    for owner, names in {
+            builtins: ("open",), io: ("open", "open_code"),
+            os: ("open", "stat", "listdir", "scandir", "system", "startfile", "popen"),
+            socket: ("socket", "create_connection", "getaddrinfo"),
+            subprocess: ("Popen", "run"), serial: ("Serial",)}.items():
+        for name in names:
+            monkeypatch.setattr(owner, name, opened, raising=False)
+    try:
+        with pytest.raises(_Opened):
+            open("a file")
+        told = dry_run(request, shelf, release=release, file=Build("tails.img", pin=SHA),
+                       volumes=E_DRIVE)
+    finally:
+        monkeypatch.undo()
+    assert told["refused"] is refused, told
+    json.dumps(told)
+
+
+#: As ``A_FIRST_PLAN`` of the plan's own test does it: a process that has just started plans each
+#: job, and what Python tells its audit hooks meanwhile is printed.
+FIRST_PLANS = """
+import json, sys
+from src.core.backends.sd_backend import DriveTarget
+from src.core.firmware import backend, plan, registry
+from src.core.firmware.request import (
+    Confirm, Firmware, OnDrive, OnPort, OnUf2Volume, PiImage, SystemImage, TailsImage, ask)
+from src.core.resources import resource_path
+
+firmwares = registry.load(resource_path("src", "config", "profiles"))
+backend.backends.cache_clear()
+card = OnDrive(DriveTarget(
+    device="drive one", name="A card", size=1, bus="USB", removable=True, identity="one",
+    medium_id="m", disk_id="d", system=False, boot=False, fixed=False, labels=(),
+    labels_known=True))
+known = {
+    "release": plan.Release((plan.Build("butterfly-mdk-fwupgrade.uf2", "nrf52840"),
+                             plan.Build("one.img"))),
+    "file": plan.Build("tails.img"), "volumes": {"E:\\\\": ""}}
+jobs = (
+    (Firmware("whad_butterfly", board="Makerdiary nRF52840 MDK USB Dongle"), OnUf2Volume()),
+    (PiImage("pwnagotchi", "one.img"), card), (SystemImage("tails"), card), (TailsImage(), card),
+    (Firmware("pwnagotchi"), OnPort("COM7")))
+seen, watch, refused = [], True, []
+sys.addaudithook(lambda event, args: watch and seen.append(event))
+for job, target in jobs:
+    told = plan.dry_run(ask(job, target, work_id="w1", consent=list(Confirm)), firmwares, **known)
+    refused.append(told["refused"])
+watch = False
+assert refused == [False, False, False, False, True], refused
+looked = ("open", "import", "os.", "socket.", "subprocess.", "winreg.", "ctypes.", "glob.")
+print(json.dumps([event for event in seen if event.startswith(looked)]))
+"""
+
+
+def test_the_first_dry_runs_of_a_process_open_nothing():
+    done = subprocess.run([sys.executable, "-c", FIRST_PLANS], cwd=Path(__file__).parents[1],
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == []
+
+
+def test_each_intended_difference_is_of_one_case_and_says_why():
+    """That each still is a difference is held where its case is compared."""
+    compared = {case.key for case in _single_cases(JOBS)
+                if case.profile == "meshtastic" and not case.request.file
+                or case.request.job in ("drive", "os", "tails")}
+    boards = {"catsniffer/chip not read/full/catsniffer-v3.1.0.1.uf2/cc2538-bsl",
+              "catsniffer/bridge only", "whad_butterfly/lab-only/uf2 only"}
+    for one in INTENDED:
+        assert set(one) == {"case", "field", "old", "new", "reason"}
+        assert one["case"] in compared | boards
+        assert sum(one["case"] in _stored(folder) for folder in (JOBS, BSL, NORDIC)) == 1
+        assert one["reason"] and one["old"] != one["new"]
+    named = [(one["case"], one["field"]) for one in INTENDED]
+    assert len(set(named)) == len(named)

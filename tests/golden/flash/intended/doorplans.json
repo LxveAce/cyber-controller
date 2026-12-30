@@ -77,6 +77,84 @@
     "reason": "The old path refuses a UF2 copy when it is offline, though the file is kept here. The plan names the file all the same. Whether its copy is good is found when it is read."
   },
   {
+    "case": "custom/chip not read/drive/two.img.xz/at drive one/Linux",
+    "field": "files[0].name",
+    "old": "two.img",
+    "new": "two.img.xz",
+    "reason": "The old path names the image after it has unpacked it. A plan is made before the file is fetched, so it names the file as the release does."
+  },
+  {
+    "case": "custom/chip not read/drive/three.img.gz/at drive two/Darwin",
+    "field": "files[0].name",
+    "old": "three.img",
+    "new": "three.img.gz",
+    "reason": "The old path names the image after it has unpacked it. A plan is made before the file is fetched, so it names the file as the release does."
+  },
+  {
+    "case": "custom/chip not read/drive/four.zip/at drive two",
+    "field": "files[0].name",
+    "old": "four.img",
+    "new": "four.zip",
+    "reason": "The old path names the image after it has unpacked it. A plan is made before the file is fetched, so it names the file as the release does."
+  },
+  {
+    "case": "custom/chip not read/tails/tails.img/at drive one/no confirmation",
+    "field": "refused.message",
+    "old": "flash requires confirmed=True — the entire target USB will be erased",
+    "new": "This overwrites the entire selected drive.",
+    "reason": "The same question. The old path says it in the words of its code, and the plan in those the person is asked with."
+  },
+  {
+    "case": "custom/chip not read/tails/tails.img/at drive one/no checksum",
+    "field": "files",
+    "old": [
+      {
+        "place": "drive one",
+        "role": "drive image",
+        "name": "tails.img",
+        "source": ""
+      }
+    ],
+    "new": [],
+    "reason": "The old path wrote an image that nothing vouched for and said so in its output. The plan asks first, and goes on with a yes."
+  },
+  {
+    "case": "custom/chip not read/tails/tails.img/at drive one/no checksum",
+    "field": "refused",
+    "old": null,
+    "new": {
+      "message": "This image was given with no SHA-256 to hold it to.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "reason": "The old path wrote an image that nothing vouched for and said so in its output. The plan asks first, and goes on with a yes."
+  },
+  {
+    "case": "custom/chip not read/tails/tails.img/at drive one/signature unavailable",
+    "field": "files",
+    "old": [
+      {
+        "place": "drive one",
+        "role": "drive image",
+        "name": "tails.img",
+        "source": ""
+      }
+    ],
+    "new": [],
+    "reason": "The old path wrote an image whose signature could not be checked and said so in its output. The plan asks first, and goes on with a yes."
+  },
+  {
+    "case": "custom/chip not read/tails/tails.img/at drive one/signature unavailable",
+    "field": "refused",
+    "old": null,
+    "new": {
+      "message": "The signature of this image could not be checked.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "reason": "The old path wrote an image whose signature could not be checked and said so in its output. The plan asks first, and goes on with a yes."
+  },
+  {
     "case": "catsniffer/chip not read/full/catsniffer-v3.1.0.1.uf2/cc2538-bsl",
     "field": "files",
     "old": [],

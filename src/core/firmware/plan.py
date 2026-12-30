@@ -350,8 +350,17 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     else:
         name = "sd" if isinstance(request.target, OnDrive) else "esptool"
         how = How(name, _module_of(name).BACKEND.options())
-        build = (_image_named(job, known.release) if isinstance(job, PiImage)
-                 else None if isinstance(job, (Backup, Erase)) else known.file)
+        build = None if isinstance(job, (Backup, Erase)) else known.file
+        if isinstance(job, PiImage):
+            profile = known.registry.find(job.of)
+            if isinstance(profile, LoadError):
+                return Refused(f"Nothing was written. {profile.words()}", "unreadable")
+            if profile is None or profile.flash.with_ != name:
+                return Refused(f"Nothing was written. No SD card image here goes by {job.of}.",
+                               "no firmware")
+            build = _image_named(job, known.release)
+        elif isinstance(job, (SystemImage, TailsImage)) and build is None:
+            return Refused("Nothing was written. The image to write is not known.", "no file")
 
     record = _module_of(how.with_).BACKEND
     if isinstance(job, Firmware) and job.pre_backup and record.name != "esptool":
@@ -360,7 +369,7 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     if read and not read.chip:
         return Refused(_not_read(request.target, read), "not read")
     mode = getattr(how.options, "mode", "")
-    if profile:
+    if isinstance(job, Firmware):
         mode = mode and (job.mode or mode)
         job = replace(job, profile=profile.id, mode=mode or None)
     asked = Asked(

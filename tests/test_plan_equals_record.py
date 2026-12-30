@@ -27,14 +27,13 @@ from src.core import firmware_file, flash_core, flash_engine
 from src.core.backends.sd_backend import DriveTarget
 from src.core.firmware import registry
 from src.core.firmware.backend import NoOptions, Planned, Program
-from src.core.firmware.backends import drive, esptool
+from src.core.firmware.backends import esptool
 from src.core.firmware.outcome import Refused
 from src.core.firmware.pipeline import Result
 from src.core.firmware.plan import (
     BoardRead,
     Build,
     CopyToVolume,
-    Expect,
     File,
     FileRef,
     FromBoard,
@@ -592,13 +591,8 @@ SHA = "a" * 64
 
 
 @pytest.fixture
-def images(monkeypatch):
-    """A backend that writes the image it is given, as the part for drives will bring one."""
-    monkeypatch.setattr(drive, "plan_image", lambda asked: Planned(
-        (FileRef("image", Expect("disk image", sha256=asked.build.pin), asked.build.name),)
-        if asked.build else (), WriteDrive(File("image")) if asked.build else None),
-        raising=False)
-
+def images():
+    """The plan of a job that writes an image to a drive."""
     def planned(job, target=DRIVE, consent=(Confirm.ERASES_DRIVE,), **image):
         request = ask(job, OnDrive(target), work_id="w1", consent=list(consent))
         return resolve(request, Known(
@@ -635,7 +629,7 @@ def test_a_missing_yes_is_asked_for_and_can_be_given(images):
     assert isinstance(images(TailsImage(), consent=given, **unsure), Plan)
 
 
-def test_an_image_of_a_release_goes_by_its_name(images):
+def test_an_image_of_a_release_goes_by_its_name():
     request = ask(PiImage("pwnagotchi", "one.img"), OnDrive(DRIVE), work_id="w1",
                   consent=[Confirm.ERASES_DRIVE])
     known = Known(_registry(), release=Release((Build("two.img"), Build("one.img"))))

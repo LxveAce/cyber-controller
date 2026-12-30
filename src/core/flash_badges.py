@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 
 from src.core import flash_backends, flash_inventory, profile_loader, qflipper_tool
 from src.core.backends import adb_backend, rtl8720_backend
+from src.core.firmware.backends.drive import NO_FLASHABLE_IMAGE, NO_IMAGE, SD_CARD
 from src.core.flash_backends import BACKENDS, Backend
 from src.core.flash_engine import FirmwareProfile, write_mode
 from src.core.resources import resource_path
@@ -22,10 +23,6 @@ PROFILES_DIR = resource_path("src", "config", "profiles")
 #: of a release image.
 CONFIRMED_BINARY_FALLBACK: frozenset[str] = frozenset({"m5gotchi", "porkchop", "poseidon"})
 
-#: Profiles that resolve to no image to write: a folder listing of downloads (kali_arm) or an
-#: install script with no image among its files (raspyjack). Per their notes.
-NO_FLASHABLE_IMAGE: frozenset[str] = frozenset({"kali_arm", "raspyjack"})
-
 NO_QFLIPPER = ("Needs qFlipper, which is not installed. Get it from the Flipper Zero card on the "
                "Dashboard.")
 NO_QFLIPPER_OTHER = ("Needs qFlipper-cli, which was not found on this computer. Install qFlipper "
@@ -34,9 +31,6 @@ NO_QFLIPPER_CLI = ("Needs qFlipper-cli, which was not found on this computer. Th
                    "with a window is here, and it can install the package by hand.")
 YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file of your own, not "
              "from this list.")
-NO_IMAGE = ("The app has no single image of this firmware to write, so there is nothing to "
-            "flash.")
-SD_CARD = "Writing SD card images is not available in the workspace yet."
 OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 SOURCE_ONLY = "The project publishes source code only, so there is no firmware file to flash."
 UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
