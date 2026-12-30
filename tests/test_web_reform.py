@@ -770,9 +770,9 @@ def test_os_work_routes_are_local_authenticated_and_csrf_gated(monkeypatch):
     assert remote.get("/api/os/choices").status_code == 403
 
 
-def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
+def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch, data_root):
     import hashlib
-    from pathlib import Path
+    from io import BytesIO
 
     from src.core import os_catalog
     from src.core.backends import sd_backend
@@ -788,15 +788,17 @@ def test_desktop_os_write_reaches_one_final_event_with_fake_disk(monkeypatch):
                         lambda image, device, *_a, **_k: writes.append((image, device)) or 0)
     monkeypatch.setattr(sd_backend, "verify_write", lambda *_a, **_k: True)
     monkeypatch.setattr(os_catalog, "resolve", lambda entry, _line, **_k:
-                        os_catalog.Resolved(entry.id, "v1", "https://example.invalid/arch.iso",
+                        os_catalog.Resolved(entry.id, "v1", "https://archlinux.org/arch.iso",
                                             "iso", "image_sig", sha256=digest, source="pinned"))
 
-    def fake_download(_url, folder, _line, **_kwargs):
-        image = Path(folder) / "arch.iso"
-        image.write_bytes(payload)
-        return str(image)
+    def image_response(*_args, **_kwargs):
+        response = os_catalog.requests.Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(payload))
+        response.raw = BytesIO(payload)
+        return response
 
-    monkeypatch.setattr(os_catalog, "download", fake_download)
+    monkeypatch.setattr(os_catalog.requests, "get", image_response)
     app, socketio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
                                desktop_token="desktop-only-token", host_shell_loopback=True)
     c = app.test_client()

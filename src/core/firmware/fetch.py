@@ -88,12 +88,16 @@ def require_url(url: str, *, purpose: Purpose) -> str:
 
 
 def open_url(url: str, *, purpose: Purpose, headers: Mapping[str, str],
-             timeout: float) -> requests.Response:
+             timeout: float, stream: bool = False, max_redirects: int = 10) -> requests.Response:
     """Check each destination before the GET. The caller closes the final response."""
-    max_redirects = 10
     for _ in range(max_redirects + 1):
         url = require_url(url, purpose=purpose)
-        response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)
+        if stream:
+            from src.core import downloads
+
+            downloads.check_stop()
+        response = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False,
+                                stream=stream)
         # Requests' is_redirect is false when a redirect has no Location.
         if response.status_code not in requests.models.REDIRECT_STATI:
             return response
@@ -175,17 +179,42 @@ _NOT_ALLOWED = Refused("This download destination is not allowed for firmware.",
 
 
 def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: downloads.Said,
-           on_line: Callable[[str], None]) -> KeptFile | Refused:
+           on_line: Callable[[str], None], require_length: bool = False) -> KeptFile | Refused:
     """Take a private copy of the planned file, trying another address only for absence."""
     if purpose is not Purpose.FIRMWARE:
-        return _NOT_ALLOWED
+        roles = {Purpose.OS: ("drive image", "signature", "checksums", "checksums signature"),
+                 Purpose.TAILS: ("drive image",)}
+        if ref.role not in roles.get(purpose, ()) or ref.expect.kind != ref.role:
+            return _NOT_ALLOWED
+        if ref.member or ref.else_from:
+            raise ValueError("Drive images and their checks need a single direct address.")
     if said.size is not None or said.digest or said.pin:
         raise ValueError("Only the file reference supplies the size, digest and pin.")
 
     from src.core import downloads
 
     if not _plain_name(ref.name):
-        return Refused("The firmware file needs a plain file name.", "not fetched")
+        if purpose is Purpose.FIRMWARE:
+            return Refused("The firmware file needs a plain file name.", "not fetched")
+        return Refused("The download needs a plain file name, not a device name.", "not fetched")
+
+    def checked(result):
+        if isinstance(result, Refused):
+            return result
+        path, size, digest, record = result
+        made = object.__new__(KeptFile)
+        for field, value in (("path", path), ("name", ref.name), ("role", ref.role),
+                             ("sha256", digest), ("size", size), ("release", record.release),
+                             ("kept_on", record.fetched), ("from_kept", not network),
+                             ("archive", record.archive)):
+            object.__setattr__(made, field, value)
+        return made
+
+    if purpose is not Purpose.FIRMWARE:
+        from src.core.firmware import drive_images
+
+        return checked(drive_images.take(ref, purpose=purpose, into=into, network=network,
+                                         said=said, on_line=on_line, require_length=require_length))
     if said.archive and not ref.member:
         return Refused("The plan names an archive but no file inside it.", "not the file")
 
@@ -219,16 +248,7 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
             return Refused("The firmware file could not be saved or read.", "not fetched")
         except ValueError:
             return Refused("The firmware file could not be prepared.", "not fetched")
-        if isinstance(result, Refused):
-            return result
-        path, size, digest, record = result
-        made = object.__new__(KeptFile)
-        for field, value in (("path", path), ("name", ref.name), ("role", ref.role),
-                             ("sha256", digest), ("size", size), ("release", record.release),
-                             ("kept_on", record.fetched), ("from_kept", not network),
-                             ("archive", record.archive)):
-            object.__setattr__(made, field, value)
-        return made
+        return checked(result)
     if network:
         return Refused("The firmware file was not found at its source.", "not fetched")
     return Refused("No matching copy was kept on this computer.", "not kept")

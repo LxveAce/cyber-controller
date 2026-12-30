@@ -20,12 +20,17 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+from contextlib import ExitStack
 from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 import requests
 
+from src.core import downloads
 from src.core.backends import sd_backend as sd
 from src.core.firmware import fetch
+from src.core.firmware.outcome import Refused
 
 log = logging.getLogger(__name__)
 Line = Callable[[str], None]
@@ -180,30 +185,26 @@ def try_fetch_latest(on_line: Line) -> Optional[dict]:
     return None
 
 
-def download_image(url: str, dest_dir: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Download a Tails .img from an allowlisted Tails host (redirects re-validated)."""
-    _require_tails_url(url)
-    os.makedirs(dest_dir, exist_ok=True)
-    name = sd._safe_filename(url.rsplit("/", 1)[-1].split("?")[0])
+def obtain_image(info: dict, into: str, on_line: Line, *,
+                 network: bool) -> fetch.KeptFile | Refused:
+    """Take the selected feed image without treating its checksum as a signature."""
+    from src.core.firmware.plan import Expect, FileRef
+
+    url = info["url"]
+    try:
+        name = urlsplit(url).path.rpartition("/")[2]
+    except ValueError:
+        return Refused("The Tails download address is invalid.", "not allowed")
     if not name.lower().endswith(".img"):
-        raise ValueError("Tails fresh-install download must be a .img (an .iso is the wrong file).")
-    dest = os.path.join(dest_dir, name)
-    current = url
-    for _ in range(8):
-        resp = requests.get(current, stream=True, timeout=60, allow_redirects=False)
-        # Close the socket even if redirect validation or raise_for_status fails.
-        try:
-            if resp.is_redirect or resp.is_permanent_redirect:
-                current = _require_tails_url(resp.headers.get("Location", ""))
-                continue
-            resp.raise_for_status()
-            written = sd.save_download(resp, dest, on_progress)
-            on_line(f"[tails] downloaded {written} bytes -> {dest}")
-            return dest
-        finally:
-            resp.close()
-    raise ValueError("too many redirects fetching the Tails image")
+        return Refused("Tails fresh-install download must be a .img (an .iso is the wrong file).",
+                       "not the file")
+    size = info.get("size")
+    version = str(info.get("version") or "").strip()
+    ref = FileRef("drive image", Expect("drive image"), name, url,
+                  size=size if type(size) is int and size > 0 else None)
+    said = downloads.Said(firmware="tails", release="" if version == "?" else version, build=name)
+    return fetch.obtain(ref, purpose=fetch.Purpose.TAILS, into=into, network=network,
+                        said=said, on_line=on_line)
 
 
 def flash_local_image(img_path: str, target: sd.DriveTarget, on_line: Line,
@@ -256,32 +257,38 @@ def flash_local_image(img_path: str, target: sd.DriveTarget, on_line: Line,
 
 def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=False) -> int:
     """Interactive CLI for ``cyber-controller --flash-tails``. Destructive — erases the target USB."""
-    from src.core import os_catalog
-
     def on(s):
         print(s)
 
     print("=== Cyber Controller — flash Tails OS (amnesiac live USB) ===")
     print("Writes the official Tails USB image to a removable USB. The ENTIRE target USB is erased.\n")
 
-    img = image
-    expected = sha256
-    if not img:
-        info = try_fetch_latest(on)
-        if not info:
-            print("No --tails-image given and the latest-version feed is unavailable.\n"
-                  "Download the Tails USB image (.img) from https://tails.net/install (verify it!),\n"
-                  "then: cyber-controller --flash-tails --tails-image <path.img> [--tails-sha256 <hex>]",
-                  file=sys.stderr)
-            return 1
-        try:
-            cache = sd.private_cache_dir("tails_images", on)
-            img = download_image(info["url"], cache, on)
-        except (requests.RequestException, ValueError, OSError) as exc:
-            print(f"Download failed: {exc}\nDownload manually from tails.net and use --tails-image.",
-                  file=sys.stderr)
-            return 1
-        expected = expected or info.get("sha256")
+    with ExitStack() as work:
+        if not image:
+            info = try_fetch_latest(on)
+            if not info:
+                print("No --tails-image given and the latest-version feed is unavailable.\n"
+                      "Download the Tails USB image (.img) from https://tails.net/install "
+                      "(verify it!),\nthen: cyber-controller --flash-tails "
+                      "--tails-image <path.img> [--tails-sha256 <hex>]", file=sys.stderr)
+                return 1
+            try:
+                folder = work.enter_context(tempfile.TemporaryDirectory(
+                    prefix="cc-os-", dir=sd.private_cache_dir("os_work")))
+                result = obtain_image(info, folder, on, network=True)
+                if isinstance(result, Refused):
+                    raise ValueError(result.reason)
+                image = result.path
+            except (requests.RequestException, ValueError, OSError) as exc:
+                print(f"Download failed: {exc}\nDownload manually from tails.net and use "
+                      "--tails-image.", file=sys.stderr)
+                return 1
+            sha256 = sha256 or info.get("sha256")
+        return _write_cli(image, target, sha256, sig, assume_yes, on)
+
+
+def _write_cli(img, target, expected, sig, assume_yes, on):
+    from src.core import os_catalog
 
     cards = list_targets(on)
     if not cards:

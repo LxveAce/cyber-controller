@@ -191,15 +191,37 @@ def test_open_url_uses_the_prepared_address_for_the_first_get(monkeypatch):
         assert calls == [("https://user@github.com:443/release%20notes", False)]
 
 
+def _catalog_image(url, folder, on_line):
+    entry = os_catalog.get_image("tails")
+    entry.pinned = {"image_url": url}
+    return os_catalog.prepare_os_image(entry, folder, on_line, online=False).image_path
+
+
+def _feed_image(url, folder, on_line):
+    from src.core.firmware.outcome import Refused
+
+    result = tails.obtain_image({"url": url}, folder, on_line, network=True)
+    if isinstance(result, Refused):
+        assert result.why == "not allowed"
+        raise ValueError(result.reason)
+    return result.path
+
+
 @pytest.mark.parametrize("read, start, mirror, outside", [
     (sd.download_image, "github.com", "mirror.kali.download", "archlinux.org"),
     (os_catalog._http_get_json, "archlinux.org", "kali.download", "mirror.kali.download"),
-    (os_catalog.download, "archlinux.org", "kali.download", "mirror.kali.download"),
+    (_catalog_image, "archlinux.org", "kali.download", "mirror.kali.download"),
     (tails._fetch_feed_json, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
-    (tails.download_image, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
+    (_feed_image, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
 ])
 @pytest.mark.parametrize("result", ["allowed", "outside", "http", "ambiguous"])
 def test_image_and_metadata_redirects(monkeypatch, tmp_path, read, start, mirror, outside, result):
+    if read in (_catalog_image, _feed_image):
+        cache = tmp_path / "cache"
+        cache.mkdir()
+        monkeypatch.setattr(sd, "private_cache_dir", lambda *_: str(cache))
+        tmp_path = tmp_path / "job"
+        tmp_path.mkdir()
     url = f"https://{start}/file.img"
     hop = f"https://{mirror}/redirect"
     target = {

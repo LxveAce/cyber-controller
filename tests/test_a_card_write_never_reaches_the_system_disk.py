@@ -14,6 +14,7 @@ import plistlib
 import stat
 import threading
 from dataclasses import asdict
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -417,28 +418,24 @@ def test_a_changed_archive_is_decompressed_again(tmp_path, monkeypatch, an_archi
         assert fh.read() == b"new" * 1000
 
 
-def _response(chunks, declared):
-    return SimpleNamespace(
-        is_redirect=False, is_permanent_redirect=False,
-        headers={"content-length": str(declared)}, raise_for_status=lambda: None,
-        iter_content=lambda chunk_size=1: iter(chunks), close=lambda: None)
-
-
-def test_a_short_tails_download_fails_with_both_counts(tmp_path, monkeypatch):
-    monkeypatch.setattr(tails.requests, "get", lambda *_a, **_k: _response([b"abc"], 6))
-    with pytest.raises(ValueError, match="got 3 of 6 bytes"):
-        tails.download_image("https://download.tails.net/tails/tails-amd64-6.0.img",
-                             str(tmp_path), lambda _l: None)
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_a_complete_tails_download_is_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(tails.requests, "get",
-                        lambda *_a, **_k: _response([b"abc", b"def"], 6))
-    out = tails.download_image("https://download.tails.net/tails/tails-amd64-6.0.img",
-                               str(tmp_path), lambda _l: None)
-    with open(out, "rb") as fh:
-        assert fh.read() == b"abcdef"
+@pytest.mark.parametrize("body", [b"abc", b"abcdef"])
+def test_tails_requires_the_declared_length(tmp_path, monkeypatch, data_root, body):
+    response = tails.requests.Response()
+    response.status_code = 200
+    response.headers["Content-Length"] = "6"
+    response.raw = BytesIO(body)
+    monkeypatch.setattr(tails.requests, "get", lambda *_a, **_k: response)
+    job = tmp_path / "job"
+    job.mkdir()
+    info = {"url": "https://download.tails.net/tails/tails-amd64-6.0.img"}
+    result = tails.obtain_image(info, str(job), lambda _l: None, network=True)
+    if len(body) < 6:
+        assert result.why == "not fetched" and "ended early" in result.reason
+        assert list(job.iterdir()) == []
+        assert not list(data_root.rglob("*.img"))
+    else:
+        with open(result.path, "rb") as fh:
+            assert fh.read() == body
 
 
 def test_a_partition_mounted_again_after_its_unmount_is_refused(monkeypatch, tmp_path):

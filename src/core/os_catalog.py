@@ -18,17 +18,22 @@ import json
 import logging
 import os
 import re
+import tempfile
 import urllib.parse
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from shutil import which
+from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import requests
 
-from src.core import flash_core, kept_files, tool_process
+from src.core import downloads, flash_core, tool_process
 from src.core import tails as _tails
 from src.core.backends import sd_backend as sd
 from src.core.firmware import fetch
+from src.core.firmware.outcome import Refused
 from src.core.resources import resource_path
 
 log = logging.getLogger(__name__)
@@ -414,36 +419,6 @@ def verify_gpg_clearsigned(clearsigned_path: str, fingerprint: Optional[str],
 verify_sha256 = _tails.verify_sha256
 
 
-def download(url: str, dest_dir: str, on_line: Line, on_progress: Progress = None, *,
-             require_length: bool = False,
-             cancelled: Optional[Callable[[], bool]] = None) -> str:
-    """Download an OS image/sig/checksums file from an allowlisted host (redirects re-validated)."""
-    _require_os_url(url)
-    name = sd._safe_filename(url.rsplit("/", 1)[-1].split("?")[0]) or "download.bin"
-    if kept_files.is_device_name(name):
-        raise ValueError("refusing image download with a device name")
-    os.makedirs(dest_dir, exist_ok=True)
-    dest = os.path.join(dest_dir, name)
-    current = url
-    for _ in range(8):
-        if cancelled and cancelled():
-            raise RuntimeError("OS download cancelled before writing")
-        resp = requests.get(current, stream=True, timeout=120, allow_redirects=False)
-        # Release the socket even if redirect validation or the download fails.
-        try:
-            if resp.is_redirect or resp.is_permanent_redirect:
-                current = _require_os_url(resp.headers.get("Location", ""))
-                continue
-            resp.raise_for_status()
-            written = sd.save_download(resp, dest, on_progress, require_length=require_length,
-                                       cancelled=cancelled)
-            on_line(f"[os] downloaded {written} bytes -> {dest}")
-            return dest
-        finally:
-            resp.close()
-    raise ValueError("too many redirects fetching the OS file")
-
-
 def check_os_image(entry: OSImage, resolved: Resolved, image_path: str, on_line: Line,
                    on_progress: Progress = None, sig_path: Optional[str] = None,
                    checksums_path: Optional[str] = None,
@@ -585,60 +560,96 @@ def write_prepared_image(prepared: PreparedImage, device: str, on_line: Line,
 
 def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
                      local_image: Optional[str] = None, sig_path: Optional[str] = None,
-                     online: bool = True,
+                     online: bool = True, network: bool = True,
                      on_phase: Optional[Callable[[str], None]] = None,
                      require_complete: bool = False,
                      cancelled: Optional[Callable[[], bool]] = None) -> PreparedImage:
     """Resolve, fetch if needed, and check an image without opening a target disk."""
     if on_phase:
         on_phase("resolve")
-    resolved = resolve(entry, on_line, online=online)
+    resolved = resolve(entry, on_line, online=online and network)
     if cancelled and cancelled():
         raise RuntimeError("OS preparation cancelled before writing")
     image_path = local_image
     checksums_path = checksums_sig_path = None
-    if not image_path:
+    image = None
+
+    def obtain(role: str, url: str) -> fetch.KeptFile:
+        from src.core.firmware.plan import Expect, FileRef
+
+        try:
+            name = urllib.parse.urlsplit(url).path.rpartition("/")[2]
+        except ValueError:
+            raise ValueError("The download address is invalid.") from None
+        if role == "drive image":
+            suffix = "." + resolved.image_type.lower()
+            if suffix not in (".img", ".iso") or not name.lower().endswith(suffix):
+                raise ValueError(f"The downloaded image must be a {suffix} file.")
+        ref = FileRef(role, Expect(role), name, url)
+        version = resolved.version if resolved.version != "?" else ""
+        said = downloads.Said(firmware=entry.id, release=version, build=name)
+        result = fetch.obtain(ref, purpose=fetch.Purpose.OS, into=dest_dir, network=network,
+                              said=said, on_line=on_line,
+                              require_length=role == "drive image" and require_complete)
+        if isinstance(result, Refused):
+            raise ValueError(result.reason)
+        copies.callback(fetch._discard_copy, Path(result.path))
+        return result
+
+    def optional(role: str, url: str, warning: str) -> str | None:
+        try:
+            return obtain(role, url).path
+        except ValueError as exc:
+            on_line(warning.format(exc))
+            return None
+
+    with ExitStack() as copies:
+        if not image_path:
+            if on_phase:
+                on_phase("fetch")
+            work = (downloads.for_work(SimpleNamespace(is_set=cancelled))
+                    if cancelled else nullcontext())
+            try:
+                with work:
+                    image = obtain("drive image", resolved.image_url)
+                    image_path = image.path
+                    if resolved.verify_model == "image_sig":
+                        if resolved.sig_url and not sig_path:
+                            sig_path = optional("signature", resolved.sig_url,
+                                                "[os] could not fetch signature ({}); "
+                                                "will fall back to SHA-256.")
+                        if resolved.checksums_url:
+                            checksums_path = optional(
+                                "checksums", resolved.checksums_url,
+                                "[os] could not fetch the signed hashes file ({}).")
+                    elif resolved.verify_model == "checksums_sig":
+                        if not resolved.checksums_url:
+                            raise ValueError("The release has no address for SHA256SUMS.")
+                        checksums_path = obtain("checksums", resolved.checksums_url).path
+                        if resolved.checksums_sig_url:
+                            checksums_sig_path = optional(
+                                "checksums signature", resolved.checksums_sig_url,
+                                "[os] could not fetch SHA256SUMS signature ({}).")
+            except downloads.Cancelled:
+                raise RuntimeError("OS download cancelled before writing") from None
         if on_phase:
-            on_phase("fetch")
-        download_options = {"cancelled": cancelled} if cancelled else {}
-        image_path = download(resolved.image_url, dest_dir, on_line,
-                              require_length=require_complete, **download_options)
-        if resolved.verify_model == "image_sig" and resolved.sig_url and not sig_path:
-            try:
-                sig_path = download(resolved.sig_url, dest_dir, on_line, **download_options)
-            except (requests.RequestException, ValueError, OSError) as exc:
-                on_line(f"[os] could not fetch signature ({exc}); will fall back to SHA-256.")
-        if resolved.verify_model == "image_sig" and resolved.checksums_url:
-            try:
-                checksums_path = download(resolved.checksums_url, dest_dir, on_line,
-                                          **download_options)
-            except (requests.RequestException, ValueError, OSError) as exc:
-                on_line(f"[os] could not fetch the signed hashes file ({exc}).")
-        if resolved.verify_model == "checksums_sig":
-            if resolved.checksums_url:
-                checksums_path = download(resolved.checksums_url, dest_dir, on_line,
-                                          **download_options)
-            if resolved.checksums_sig_url:
-                try:
-                    checksums_sig_path = download(resolved.checksums_sig_url, dest_dir, on_line,
-                                                  **download_options)
-                except (requests.RequestException, ValueError, OSError) as exc:
-                    on_line(f"[os] could not fetch SHA256SUMS signature ({exc}).")
-    if on_phase:
-        on_phase("check")
-    if cancelled and cancelled():
-        raise RuntimeError("OS preparation cancelled before writing")
-    verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
-                                  checksums_path=checksums_path,
-                                  checksums_sig_path=checksums_sig_path)
-    digest = hashlib.sha256()
-    with open(image_path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            if cancelled and cancelled():
-                raise RuntimeError("OS preparation cancelled before writing")
-            digest.update(chunk)
-    return PreparedImage(entry, resolved, image_path, digest.hexdigest(),
-                         os.path.getsize(image_path), verification)
+            on_phase("check")
+        if cancelled and cancelled():
+            raise RuntimeError("OS preparation cancelled before writing")
+        verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
+                                      checksums_path=checksums_path,
+                                      checksums_sig_path=checksums_sig_path)
+        digest = hashlib.sha256()
+        with open(image_path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                if cancelled and cancelled():
+                    raise RuntimeError("OS preparation cancelled before writing")
+                digest.update(chunk)
+        size = os.path.getsize(image_path)
+        if image and (digest.hexdigest(), size) != (image.sha256, image.size):
+            raise ValueError(f"{image.name} changed during verification. Prepare it again.")
+        copies.pop_all()
+        return PreparedImage(entry, resolved, image_path, digest.hexdigest(), size, verification)
 
 
 def list_catalog_cli() -> int:
@@ -684,15 +695,23 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
     print(f"=== Cyber Controller — flash {entry.name} to USB ===")
     print("Writes a verified bootable OS image to a removable USB. The ENTIRE target USB is erased.\n")
 
-    try:
-        cache = sd.private_cache_dir(f"os_{entry.id}", on)
-        prepared = prepare_os_image(entry, cache, on, local_image=image, sig_path=sig,
-                                    online=not offline)
-    except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:
-        print(f"Image preparation failed: {exc}\nDownload {entry.name} manually from "
-              f"{entry.homepage} (verify it!) and pass --os-image <path>.", file=sys.stderr)
-        return 1
+    with ExitStack() as work:
+        try:
+            folder = "" if image else work.enter_context(tempfile.TemporaryDirectory(
+                prefix="cc-os-", dir=sd.private_cache_dir("os_work")))
+            prepared = prepare_os_image(entry, folder, on, local_image=image, sig_path=sig,
+                                        online=not offline)
+        except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:
+            print(f"Image preparation failed: {exc}\nDownload {entry.name} manually from "
+                  f"{entry.homepage} (verify it!) and pass --os-image <path>.", file=sys.stderr)
+            return 1
+        return _write_cli(prepared, target, assume_yes, on)
 
+
+def _write_cli(prepared: PreparedImage, target: Optional[str], assume_yes: bool, on: Line) -> int:
+    import sys
+
+    entry = prepared.entry
     cards = sd.detect_sd_cards(on)
     if not cards:
         print("No removable USB drives detected. Insert a USB stick and retry.", file=sys.stderr)

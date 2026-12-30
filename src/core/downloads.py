@@ -31,7 +31,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Callable, Deque, List, NamedTuple, Optional, Tuple
+from typing import Callable, Deque, List, NamedTuple, Optional, Protocol, Tuple
 
 from src.core import kept_files
 
@@ -615,13 +615,17 @@ class Cancelled(BaseException):
     """Leave the flash without entering a release or download retry on Exception."""
 
 
-_STOP: contextvars.ContextVar[Optional[threading.Event]] = contextvars.ContextVar(
+class _Stop(Protocol):
+    def is_set(self) -> bool: ...
+
+
+_STOP: contextvars.ContextVar[Optional[_Stop]] = contextvars.ContextVar(
     "download_stop", default=None)
 _READ_WAIT_SECONDS = 0.25
 
 
 @contextlib.contextmanager
-def for_work(stop: threading.Event):
+def for_work(stop: _Stop):
     token = _STOP.set(stop)
     try:
         yield
@@ -633,6 +637,9 @@ def _check_stop() -> None:
     stop = _STOP.get()
     if stop is not None and stop.is_set():
         raise Cancelled
+
+
+check_stop = _check_stop
 
 
 @contextlib.contextmanager
@@ -771,13 +778,15 @@ def whole(source: Callable, name: str, most: int) -> bytes:
 
 
 def keep(source: Callable, path: str, address: str, said: Said, most: int,
-         on_line: Callable[[str], None]) -> Record:
+         on_line: Callable[[str], None], *, image_root: str | None = None) -> Record:
     """Write what *source* opens to *path* as it arrives, and give the record of it.
 
     *source* opens what is read: an answer of the network, or a member of an archive. It is
     opened only when the size that *said* lists is within the limits, so a download that is
     listed as too large costs no request. The limits are *most* bytes for this download, and
     ``MOST_KEPT_BYTES`` for all the store keeps, the file whose place it takes left out.
+    A drive image or companion in a child of ``image_root`` has a record too, but only
+    the per-file limit applies there.
 
     The bytes go into a file of another name in the same folder, for the person's account
     only. In the store its record is written beside it under that name: *address*, what
@@ -795,13 +804,24 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
     raises goes on as it is.
     """
     folder_, name = os.path.split(path)
-    recorded = keeps_records(folder_)
+    if image_root is None:
+        recorded = keeps_records(folder_)
+    else:
+        parent = os.path.dirname(os.path.abspath(folder_))
+        if (not name or _as_written(parent) != _as_written(image_root)
+                or _as_written(os.path.dirname(os.path.realpath(folder_)))
+                != _as_written(os.path.realpath(image_root))
+                or os.path.islink(folder_) or os.path.isjunction(folder_)
+                or not os.path.isdir(folder_)):
+            raise Refused(not_a_name(name))
+        recorded = True
     if _taken_for_another(name, recorded):
         raise Refused(not_a_name(name))
     with _recovery_lock(path):
         _reconcile(path)
-    _remove_what_an_interrupted_download_left(folder(), time.time())
-    room = _room(path)
+    _remove_what_an_interrupted_download_left(
+        folder() if image_root is None else image_root, time.time())
+    room = _room(path) if image_root is None else most
     if said.size is not None:
         _held_to_the_limits(name, said.size, most, room)
     arriving = _arriving_in(folder_)
@@ -822,7 +842,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
             raise Refused(_not_the_file_listed(name))
         # Other downloads may have used space since the last count. Include both completed and
         # in-progress files.
-        if size > _room(path, arriving):
+        if image_root is None and size > _room(path, arriving):
             raise Refused(_over_the_whole(name))
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive,

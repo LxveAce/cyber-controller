@@ -436,39 +436,19 @@ def test_flash_parrot_no_gpg_falls_to_sha_with_note(img, monkeypatch):
 # A streamed response holds its socket until closed, even when a redirect or HTTP error
 # interrupts the download.
 
-class _FakeResp:
-    def __init__(self, *, is_redirect=False, location="", raise_http=False):
-        self.is_redirect = is_redirect
-        self.is_permanent_redirect = False
-        self.headers = {"Location": location} if location else {}
-        self._raise_http = raise_http
-        self.closed = False
+@pytest.mark.parametrize("status, reason", [(302, "not allowed"), (500, "server refused")])
+def test_download_closes_response_on_refusal(tmp_path, monkeypatch, data_root, status, reason):
+    from unittest.mock import Mock
 
-    def raise_for_status(self):
-        if self._raise_http:
-            raise oc.requests.HTTPError("500 Server Error")
-
-    def iter_content(self, chunk_size=1):
-        return iter([b"data"])
-
-    def close(self):
-        self.closed = True
-
-
-def test_download_closes_response_on_offallowlist_redirect(tmp_path, monkeypatch):
-    resp = _FakeResp(is_redirect=True, location="https://evil.example.com/pwn.iso")
+    resp = oc.requests.Response()
+    resp.status_code = status
+    resp.headers["Location"] = "https://evil.example.com/pwn.iso"
+    resp.close = Mock()
     monkeypatch.setattr(oc.requests, "get", lambda *a, **k: resp)
-    with pytest.raises(ValueError):
-        oc.download("https://cdimage.kali.org/x.iso", str(tmp_path), _silent)
-    assert resp.closed is True
-
-
-def test_download_closes_response_on_http_error(tmp_path, monkeypatch):
-    resp = _FakeResp(raise_http=True)
-    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: resp)
-    with pytest.raises(oc.requests.HTTPError):
-        oc.download("https://cdimage.kali.org/x.iso", str(tmp_path), _silent)
-    assert resp.closed is True
+    entry = oc.get_image("kali")
+    with pytest.raises(ValueError, match=reason):
+        oc.prepare_os_image(entry, str(tmp_path), _silent, online=False)
+    resp.close.assert_called_once()
 
 
 # Check every metadata redirect. An allowed host can redirect to an internal address and supply

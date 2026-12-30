@@ -3,6 +3,8 @@ declared length.
 """
 from __future__ import annotations
 
+from io import BytesIO
+
 import pytest
 
 from src.core import os_catalog as oc
@@ -35,25 +37,24 @@ def _noline(*_a, **_k):
     pass
 
 
-def test_os_download_truncated_raises(tmp_path, monkeypatch):
-    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: _resp([b"abc"], declared=6))
-    with pytest.raises(ValueError, match="incomplete"):
-        oc.download(_OS_URL, str(tmp_path), _noline)
-
-
-def test_os_download_complete_succeeds(tmp_path, monkeypatch):
-    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: _resp([b"abc", b"def"], declared=6))
-    out = oc.download(_OS_URL, str(tmp_path), _noline)
-    with open(out, "rb") as fh:
-        assert fh.read() == b"abcdef"
-
-
-def test_os_download_no_content_length_succeeds(tmp_path, monkeypatch):
-    """With no declared length, the digest is the remaining integrity check."""
-    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: _resp([b"abc"], declared=None))
-    out = oc.download(_OS_URL, str(tmp_path), _noline)
-    with open(out, "rb") as fh:
-        assert fh.read() == b"abc"
+@pytest.mark.parametrize("body, declared", [(b"abc", 6), (b"abcdef", 6), (b"abc", None)])
+def test_os_download_length(tmp_path, monkeypatch, data_root, body, declared):
+    response = oc.requests.Response()
+    response.status_code = 200
+    response.raw = BytesIO(body)
+    if declared is not None:
+        response.headers["Content-Length"] = str(declared)
+    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: response)
+    entry = oc.get_image("arch")
+    entry.pinned = {"image_url": _OS_URL}
+    if declared and len(body) < declared:
+        with pytest.raises(ValueError, match="ended early"):
+            oc.prepare_os_image(entry, str(tmp_path), _noline, online=False)
+        assert not list(data_root.rglob("*.iso"))
+    else:
+        prepared = oc.prepare_os_image(entry, str(tmp_path), _noline, online=False)
+        with open(prepared.image_path, "rb") as fh:
+            assert fh.read() == body
 
 
 def test_sd_download_truncated_raises(tmp_path, monkeypatch):

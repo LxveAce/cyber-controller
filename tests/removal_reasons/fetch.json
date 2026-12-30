@@ -1,0 +1,9 @@
+{
+  "src/core/firmware/fetch.py": {
+    "_discard_copy": {
+      "reason": "NEVER_FINISHED",
+      "counts": {"unlink": 1},
+      "why": "A failed or cancelled job removes its own unfinished or rejected work copy."
+    }
+  }
+}

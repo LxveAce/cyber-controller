@@ -134,39 +134,19 @@ def test_verify_gpg_good_sig_from_wrong_key_is_not_valid(monkeypatch):
 # Streamed responses keep their sockets until closed, even when a redirect or HTTP error aborts
 # the download before the body is read.
 
-class _FakeResp:
-    def __init__(self, *, is_redirect=False, location="", raise_http=False):
-        self.is_redirect = is_redirect
-        self.is_permanent_redirect = False
-        self.headers = {"Location": location} if location else {}
-        self._raise_http = raise_http
-        self.closed = False
+@pytest.mark.parametrize("status, why", [(302, "not allowed"), (500, "not fetched")])
+def test_download_closes_response_on_refusal(tmp_path, monkeypatch, data_root, status, why):
+    from unittest.mock import Mock
 
-    def raise_for_status(self):
-        if self._raise_http:
-            raise tails.requests.HTTPError("500 Server Error")
-
-    def iter_content(self, chunk_size=1):
-        return iter([b"data"])
-
-    def close(self):
-        self.closed = True
-
-
-def test_download_image_closes_response_on_offallowlist_redirect(tmp_path, monkeypatch):
-    resp = _FakeResp(is_redirect=True, location="https://evil.example.com/pwn.img")
+    resp = tails.requests.Response()
+    resp.status_code = status
+    resp.headers["Location"] = "https://evil.example.com/pwn.img"
+    resp.close = Mock()
     monkeypatch.setattr(tails.requests, "get", lambda *a, **k: resp)
-    with pytest.raises(ValueError):
-        tails.download_image("https://download.tails.net/tails.img", str(tmp_path), _silent)
-    assert resp.closed is True
-
-
-def test_download_image_closes_response_on_http_error(tmp_path, monkeypatch):
-    resp = _FakeResp(raise_http=True)
-    monkeypatch.setattr(tails.requests, "get", lambda *a, **k: resp)
-    with pytest.raises(tails.requests.HTTPError):
-        tails.download_image("https://download.tails.net/tails.img", str(tmp_path), _silent)
-    assert resp.closed is True
+    info = {"url": "https://download.tails.net/tails.img"}
+    result = tails.obtain_image(info, str(tmp_path), _silent, network=True)
+    assert result.why == why
+    resp.close.assert_called_once()
 
 
 # Check every feed redirect. An untrusted destination can receive the request and supply a false

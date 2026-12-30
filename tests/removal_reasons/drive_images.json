@@ -1,0 +1,9 @@
+{
+  "src/core/firmware/drive_images.py": {
+    "_locked_folder": {
+      "reason": "NEVER_FINISHED",
+      "counts": {"rmdir": 1},
+      "why": "Only a newly created folder still empty after a failed first download can go."
+    }
+  }
+}

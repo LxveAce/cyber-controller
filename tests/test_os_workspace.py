@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import plistlib
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -19,16 +20,25 @@ _DETECT_MACOS = sd._detect_sd_macos
 _RAW_WINDOWS = sd._write_windows
 
 
+def _image_response(body=b"image bytes", length=None):
+    response = catalog.requests.Response()
+    response.status_code = 200
+    response.raw = BytesIO(body)
+    if length is not None:
+        response.headers["Content-Length"] = length
+    return response
+
+
 @pytest.mark.parametrize("image_id", ["tails", "kali", "arch", "parrot"])
-def test_prepared_catalog_image_checks_bytes_before_a_write(image_id, tmp_path, monkeypatch):
+def test_prepared_catalog_image_checks_bytes_before_a_write(
+        image_id, tmp_path, monkeypatch, data_root):
     image = tmp_path / f"{image_id}.iso"
-    image.write_bytes(b"image bytes")
-    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    digest = hashlib.sha256(b"image bytes").hexdigest()
     entry = catalog.get_image(image_id)
-    resolved = catalog.Resolved(image_id, "v", "https://example.invalid/image.iso", "iso",
+    resolved = catalog.Resolved(image_id, "v", f"https://archlinux.org/{image.name}", "iso",
                                 "image_sig", sha256=digest, source="pinned")
     monkeypatch.setattr(catalog, "resolve", lambda *_a, **_k: resolved)
-    monkeypatch.setattr(catalog, "download", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: _image_response())
     monkeypatch.setattr(catalog.sd, "write_image", lambda *_a, **_k: pytest.fail("raw write"))
 
     prepared = catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None, online=False)
@@ -39,28 +49,24 @@ def test_prepared_catalog_image_checks_bytes_before_a_write(image_id, tmp_path, 
     assert prepared.resolved.version == "v"
 
 
-def test_unchecked_preparation_never_starts_a_write(tmp_path, monkeypatch):
-    image = tmp_path / "image.iso"
-    image.write_bytes(b"image bytes")
+def test_unchecked_preparation_never_starts_a_write(tmp_path, monkeypatch, data_root):
     entry = catalog.get_image("arch")
-    resolved = catalog.Resolved("arch", "v", "https://example.invalid/image.iso", "iso",
+    resolved = catalog.Resolved("arch", "v", "https://archlinux.org/image.iso", "iso",
                                 "image_sig")
     monkeypatch.setattr(catalog, "resolve", lambda *_a, **_k: resolved)
-    monkeypatch.setattr(catalog, "download", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: _image_response())
     monkeypatch.setattr(catalog.sd, "write_image", lambda *_a, **_k: pytest.fail("raw write"))
 
     prepared = catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None)
     assert prepared.verification == "unverified"
 
 
-def test_prepared_image_reports_a_pinned_key_signature(tmp_path, monkeypatch):
-    image = tmp_path / "arch.iso"
-    image.write_bytes(b"image bytes")
+def test_prepared_image_reports_a_pinned_key_signature(tmp_path, monkeypatch, data_root):
     entry = catalog.get_image("arch")
-    resolved = catalog.Resolved("arch", "v", "https://example.invalid/arch.iso", "iso",
+    resolved = catalog.Resolved("arch", "v", "https://archlinux.org/arch.iso", "iso",
                                 "image_sig")
     monkeypatch.setattr(catalog, "resolve", lambda *_a, **_k: resolved)
-    monkeypatch.setattr(catalog, "download", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: _image_response())
     monkeypatch.setattr(catalog, "verify_gpg_detached", lambda *_a, **_k: True)
     prepared = catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None,
                                         sig_path="fake-signature")
@@ -469,50 +475,28 @@ def test_windows_write_handle_checks_medium_before_first_byte(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("length", [None, "16"])
-def test_workspace_refuses_an_incomplete_download(tmp_path, monkeypatch, length):
-    class Response:
-        is_redirect = False
-        is_permanent_redirect = False
-        headers = {} if length is None else {"content-length": length}
-
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, chunk_size):
-            yield b"short"
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: Response())
-    with pytest.raises(ValueError, match="length|incomplete"):
-        catalog.download("https://cdimage.kali.org/image.iso", str(tmp_path),
-                         lambda _line: None, require_length=True)
+def test_workspace_refuses_an_incomplete_download(tmp_path, monkeypatch, length, data_root):
+    monkeypatch.setattr(catalog.requests, "get",
+                        lambda *_a, **_k: _image_response(b"short", length))
+    with pytest.raises(ValueError, match="length|ended early"):
+        catalog.prepare_os_image(catalog.get_image("kali"), str(tmp_path), lambda _line: None,
+                                 online=False, require_complete=True)
 
 
-def test_cancelled_download_stops_before_its_next_chunk(tmp_path, monkeypatch):
+def test_cancelled_download_stops_before_its_next_chunk(tmp_path, monkeypatch, data_root):
     stop = [False]
+    response = _image_response(b"ab", "2")
 
-    class Response:
-        is_redirect = False
-        is_permanent_redirect = False
-        headers = {"content-length": "2"}
+    def read(count):
+        assert not stop[0]
+        stop[0] = True
+        return b"a"
 
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, chunk_size):
-            yield b"a"
-            stop[0] = True
-            yield b"b"
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: Response())
+    response.raw.read = read
+    monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: response)
     with pytest.raises(RuntimeError, match="cancelled"):
-        catalog.download("https://cdimage.kali.org/image.iso", str(tmp_path),
-                         lambda _line: None, cancelled=lambda: stop[0])
+        catalog.prepare_os_image(catalog.get_image("kali"), str(tmp_path), lambda _line: None,
+                                 online=False, cancelled=lambda: stop[0])
 
 
 def test_device_named_image_never_reaches_network_or_filesystem(tmp_path, monkeypatch):
@@ -527,6 +511,9 @@ def test_device_named_image_never_reaches_network_or_filesystem(tmp_path, monkey
 
     monkeypatch.setattr(builtins, "open", guarded_open)
     monkeypatch.setattr(catalog.requests, "get", lambda *_a, **_k: pytest.fail("network"))
+    entry = catalog.get_image("kali")
+    entry.pinned["image_url"] = "https://cdimage.kali.org/NUL.iso"
+    monkeypatch.setattr(sd, "private_cache_dir", lambda *_: pytest.fail("cache lookup"))
     with pytest.raises(ValueError, match="device name"):
-        catalog.download("https://cdimage.kali.org/NUL.iso", str(tmp_path),
-                         lambda _line: None, require_length=True)
+        catalog.prepare_os_image(entry, str(tmp_path), lambda _line: None, online=False,
+                                 require_complete=True)
