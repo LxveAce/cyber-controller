@@ -2,7 +2,7 @@
   {
     "table": "calls",
     "file": "src/ui/web/workspace/handlers/update_upkeep.py",
-    "place": "check",
+    "place": "_check",
     "call": "Run",
     "scope": "AS_A_RUN",
     "why": "The workspace Run tracks one release check by its runtime and operation IDs. It carries no command lines and masks nothing."
