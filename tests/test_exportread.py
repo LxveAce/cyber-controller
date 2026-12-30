@@ -4,6 +4,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 import pytest
+from werkzeug.exceptions import Conflict
 
 from src.core.drive import exports, report
 from src.core.drive.checks import exports as export_check
@@ -11,6 +12,7 @@ from src.core.drive.checks import homes, untouched
 from src.core.drive.checks import report as report_check
 from src.core.drive.front import Front, Home
 from src.core.drive.store import SessionStore
+from src.core.field.files import BoundedTable
 from src.core.field.streams import AIRCRAFT, MESH_NODES
 from src.core.field.survey_keep import Difference
 from src.ui.web.workspace.handlers import wire_comparison
@@ -242,21 +244,73 @@ def test_cache_is_specific_to_the_store_and_revision(tmp_path, importer):
         assert scan.call_count == 4
 
 
-def test_changed_or_missing_stamp_is_not_cached(tmp_path):
+@pytest.mark.parametrize("stamps", [(1, 2), ((None, None), (None, None))])
+def test_changed_or_missing_stamp_is_not_cached(tmp_path, stamps):
     front = Front(SessionStore(tmp_path), None, "")
     key = saved(front.folders, sighting())
-    for stamps in ([1, 2, 1, 1], [(None, None)] * 4):
-        with (patch.object(Front, "revision", side_effect=stamps),
-              patch.object(report, "_scan", wraps=report._scan) as scan):
-            for _ in range(2):
-                assert report.build_report(front, key)["rows"] == 1
-            assert scan.call_count == 2
+    with (patch.object(Front, "revision", side_effect=stamps),
+          patch.object(report._cache, "put") as put):
+        assert report.build_report(front, key)["rows"] == 1
+        put.assert_not_called()
 
 
-def test_comparison_checks_only_accepted_rows_for_withholding(tmp_path):
+@pytest.fixture
+def comparison(tmp_path):
+    front = Front(SessionStore(tmp_path), None, "")
+    key = saved(front.folders, sighting())
+    cache = BoundedTable(4, retire_first=lambda entry: (entry["at"],))
+    return front, {"session": key, "part": -1}, cache
+
+
+def test_comparison_does_not_cache_counts_under_a_stale_stamp(comparison):
+    front, request, cache = comparison
+    key = request["session"]
+    stamp = report._stamp(front, key, None)
+    front.folders.append(key, "observations", [sighting(2)])
+    source = wire_comparison._evidence(front, front.session(key), None, stamp, cache, lambda: False)
+    assert source["rows"] == 2
+    assert cache.rows() == []
+
+
+def test_comparison_rejects_a_drive_that_changes_during_the_report(comparison, monkeypatch):
+    front, request, cache = comparison
+    build = report.build_report
+
+    def change_drive(*args, **kwargs):
+        result = build(*args, **kwargs)
+        front.folders.append(request["session"], "observations", [sighting(2)])
+        return result
+
+    monkeypatch.setattr(report, "build_report", change_drive)
+    with pytest.raises(Conflict, match="A saved drive changed during the read"):
+        wire_comparison._read(front, request, cache, lambda: False)
+
+
+def test_comparison_waits_for_recording_to_stop(comparison):
+    front, request, cache = comparison
+    front.folders.create("live", "Recording")
+    assert wire_comparison._read(front, request, cache, lambda: False) == {
+        "state": "busy", "message": "Wait for recording to stop before reading saved drives."}
+    assert cache.rows() == []
+
+
+def test_comparison_returns_independent_copies_of_cached_counts(comparison):
+    front, request, cache = comparison
+    for cached in (False, True, True):
+        result = wire_comparison._read(front, request, cache, lambda: False)
+        source = result["sources"]["A"]
+        assert source["cached"] is cached
+        assert source["kinds"] == {"wifi": 1}
+        source["kinds"].clear()
+
+
+def test_report_and_comparison_check_only_accepted_rows_for_withholding(tmp_path):
     front = Front(SessionStore(tmp_path), None, "")
     key = saved(front.folders, dict(sighting(), withheld=True),
                 sighting(2, session_id="20000101-000000"), {"withheld": True})
+    assert report.build_report(front, key) == {
+        "state": "withheld", "withheld": 2,
+        "message": "Withheld or unrelated rows prevent a reliable report."}
     result = wire_comparison._read(front, {"session": key, "part": -1}, {}, lambda: False)
     assert result["state"] == "withheld" and result["withheld"] == 2
     assert "sources" not in result and "result" not in result
