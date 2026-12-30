@@ -14,4 +14,5 @@ DECLARED = (
     "app_gate",
     "finder",
     "local_guide",
+    "history_records",
 )

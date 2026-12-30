@@ -42,12 +42,12 @@
 .report-history li button { margin-inline-start: auto; }
 .report-history > p:not(:empty) { padding-block: var(--ws-gap-xs); }
 
-.report-history .rh-integrity:not(:empty) {
-  background: var(--ws-chrome);
-  padding: var(--ws-gap-sm) var(--ws-cell-inset);
-  margin-block-end: var(--ws-gap-sm);
-  border-block-end: var(--ws-divider-width) solid var(--ws-divider);
-}
+.report-history label { display: grid; gap: var(--ws-gap-xs); min-inline-size: 0; }
+.report-history input { min-inline-size: 0; max-inline-size: 100%; }
+.report-history .rh-filters { align-items: end; }
+.report-history .rh-line > * { max-inline-size: 100%; }
+.report-history .rh-line > span { min-inline-size: 0; }
+.report-history p:empty { display: none; }
 
 .report-history .rh-section {
   display: grid;
@@ -67,7 +67,7 @@
   block-size: calc(var(--ws-row-height) * 10 + var(--ws-header-height) + var(--ws-toolbar-height) * 4);
 }
 
-.report-history .rh-review, .report-history dialog[open] {
+.report-history .rh-review {
   display: grid;
   gap: var(--ws-gap-sm);
   grid-template-columns: minmax(0, 1fr);
@@ -77,14 +77,6 @@
   border: var(--ws-divider-width) solid var(--ws-secondary);
 }
 
-.report-history dialog {
-  inline-size: min(100%, calc(var(--ws-list-min) + var(--ws-pane-min)));
-  max-block-size: 100%;
-  overflow: auto;
-}
-
-.report-history dialog .rh-heading { position: sticky; inset-block-start: 0; }
-.report-history dialog label { display: grid; gap: var(--ws-gap-xs); }
 .report-history pre {
   margin: 0;
   padding: var(--ws-control-inset);

@@ -172,9 +172,9 @@ test("the older view opens the requested tab or explains what is missing", async
       assert.equal(await page.locator("#subtab-status").isVisible(), false);
     });
 
-    await t.test("a plain History link in Simple mode offers History, then opens it in Pro", async () => {
+    await t.test("the older History tab in Simple mode offers History, then opens it in Pro", async () => {
       await setMode("simple");
-      await page.goto("/work/reports/history");
+      await page.goto("/reform?workspace=legacy#subtab-xcomm-hist");
       await page.waitForURL("**/reform?workspace=legacy#*");
       assert.equal(await page.locator("#subtab-status").textContent(), "History is a Pro tab. Switch to Pro to open it.");
       await setMode("pro");
@@ -206,7 +206,6 @@ test("workspace navigation replaces fixture-only pages", async t => {
     ["Recovery", "analyze/recovery", "crack"],
     ["Targets", "scan/targets", "hunt", "hunt-targets"],
     ["Rules", "operate/rules", "device", "xcomm-rules"],
-    ["History", "reports/history", "device", "xcomm-hist"],
     ["Incidents", "reports/incidents", "hunt", "hunt-incidents"],
     ["Sensing", "scan/sensing", "ruview"],
   ];
