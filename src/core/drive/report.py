@@ -12,8 +12,9 @@ from src.core.field.files import BoundedTable
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
 from src.core.field.source import FileKind
+from src.core.field.streams import AIRCRAFT, OBSERVATIONS
 
-from .store import SessionStore
+from .front import Front, Home
 
 _LIMIT = 120_000
 _BANDS = ("2.4", "5", "6")
@@ -237,49 +238,40 @@ def _fingerprint(store, id, part):
     return folder.absolute(), part, tuple(stamps)
 
 
-def _scan(store, session, target, part, cancelled) -> dict:
-    start = 0
+def _stamp(front: Front, id: str, part: int | None):
+    home = front.home(id)
+    revision = front.revision(id)
+    if revision is None or (isinstance(revision, tuple) and None in revision):
+        return None
+    store = front.database if home is Home.DATABASE else front.folders
+    return store, home, id, part, revision
+
+
+def _scan(front: Front, session, target, part, cancelled) -> dict:
     expected = session.counts.get("rows", 0)
     if part is not None:
-        for entry in session.parts:
-            if entry.kind != FileKind.WIGLE:
-                continue
-            if entry.index == part:
-                if entry.state == "active":
-                    return dict(state="active", message="This part is still being recorded.")
-                expected = entry.rows
-                break
-            start += entry.rows
-        else:
+        entry = next((p for p in session.parts
+                      if p.index == part and p.kind == FileKind.WIGLE), None)
+        if entry is None:
             return dict(state="missing", message="WiGLE part not found.")
+        if entry.state == "active":
+            return dict(state="active", message="This part is still being recorded.")
+        expected = entry.rows
 
-    cursor = rows = damaged = 0
-    while part is None or rows < expected:
-        if cursor and cancelled and cancelled():
+    rows = withheld = 0
+    kept = front.kept(session.id, OBSERVATIONS, part=part)
+    for one in kept:
+        if cancelled and cancelled():
             return dict(state="cancelled", message="Reading cancelled.")
-        page = store.read(session.id, "observations", cursor, 2000)
-        damaged += page.dropped
-        for row in page.rows:
-            try:
-                obs = Observation.from_json(row)
-            except ValueError:
-                damaged += 1
-                continue
-            if part is not None:
-                if obs.lat is None or obs.rssi is None:
-                    continue
-                if start:
-                    start -= 1
-                    continue
-            target.add(obs)
-            rows += 1
-            if part is not None and rows == expected:
-                break
-        if page.next_cursor <= cursor or len(page.rows) < 2000:
-            break
-        cursor = page.next_cursor
+        if one.row.get("withheld") or one.row.get("session_id") not in (None, session.id):
+            withheld += 1
+        target.add(one.record)
+        rows += 1
+    if withheld:
+        return dict(state="withheld", withheld=withheld,
+                    message="Withheld or unrelated rows prevent a reliable report.")
 
-    damaged = max(damaged, expected - rows)
+    damaged = max(kept.damaged, expected - rows)
     if part is None:
         damaged += sum(f.rows_bad for f in session.files if f.kind == FileKind.WIGLE)
     result = dict(id=session.id, name=session.name, part=part, rows=rows,
@@ -287,40 +279,41 @@ def _scan(store, session, target, part, cancelled) -> dict:
     if damaged:
         return dict(result, state="damaged", message="Some observations are damaged or missing.")
     if not rows:
-        if session.counts.get("aircraft") or session.counts.get("mesh"):
+        if session.counts.get(AIRCRAFT.name) or session.counts.get("mesh"):
             return dict(result, state="unsupported", message="Aircraft and mesh have no drive report.")
         return dict(result, state="empty", message="No saved observations.")
     return dict(result, state="ok", message="")
 
 
-def _read(store, id, part, cancelled, lap=None) -> dict:
+def _summary(front: Front, session, part, cancelled=None) -> dict:
+    report = _Report()
+    result = _scan(front, session, report, part, cancelled)
+    if result.get("rows"):
+        if cancelled and cancelled():
+            return dict(state="cancelled", message="Reading cancelled.")
+        result.update(report.summary())
+    return result
+
+
+def _read(front, id, part, cancelled, lap=None) -> dict:
     try:
-        session = store.load(id)
+        key = _stamp(front, id, part) if lap is None else None
+        session = front.session(id)
         if session.state in ("waiting", "running", "stopping"):
             return dict(state="active", message="This session is still recording.")
         if session.state == "discarded":
             return dict(state="missing", message="This session was discarded.")
-        if store.open_incomplete():
+        if front.folders.open_incomplete():
             return dict(state="busy", message="Collection takes priority. Try again after it stops.")
         if cancelled and cancelled():
             return dict(state="cancelled", message="Reading cancelled.")
         if lap is not None:
-            return _scan(store, session, lap, None, cancelled)
-        try:
-            key = _fingerprint(store, id, part)
-        except FileNotFoundError:
-            key = None
-        cached = _cache.get(key)
-        if cached:
+            return _scan(front, session, lap, None, cancelled)
+        if key and (cached := _cache.get(key)):
             return deepcopy(cached["report"])
-        report = _Report()
-        result = _scan(store, session, report, part, cancelled)
-        if result.get("rows"):
-            if cancelled and cancelled():
-                return dict(state="cancelled", message="Reading cancelled.")
-            result.update(report.summary())
-            if key and key == _fingerprint(store, id, part):
-                _cache.put(key, dict(at=monotonic_ns(), report=deepcopy(result)))
+        result = _summary(front, session, part, cancelled)
+        if result.get("rows") and key and key == _stamp(front, id, part):
+            _cache.put(key, dict(at=monotonic_ns(), report=deepcopy(result)))
         return result
     except FileNotFoundError:
         return dict(state="missing", message="Session not found.")
@@ -330,18 +323,18 @@ def _read(store, id, part, cancelled, lap=None) -> dict:
         return dict(state="unreadable", message="Cannot read the saved session.")
 
 
-def build_report(store: SessionStore, id: str, part: int | None = None, *, cancelled=None) -> dict:
-    """Report on a whole session or one WiGLE part. Check cancelled() between pages."""
+def build_report(front: Front, id: str, part: int | None = None, *, cancelled=None) -> dict:
+    """Report on a whole session or one WiGLE part. Check cancelled() while reading."""
     if part is not None and type(part) is not int:
         return dict(state="missing", message="Expected a WiGLE part number.")
-    return _read(store, id, part, cancelled)
+    return _read(front, id, part, cancelled)
 
 
-def compare(store: SessionStore, a: str, b: str, *, cancelled=None) -> dict:
+def compare(front: Front, a: str, b: str, *, cancelled=None) -> dict:
     """Compare distinct Wi-Fi counts and discovery rates in two saved laps."""
     left, right = _Lap(), _Lap()
     for side, id, lap in (("A", a, left), ("B", b, right)):
-        result = _read(store, id, None, cancelled, lap)
+        result = _read(front, id, None, cancelled, lap)
         if result["state"] != "ok":
             return dict(state=result["state"], message=f"Session {side}: {result['message']}")
         if lap.truncated:
@@ -412,19 +405,19 @@ def _parser_trial(samples):
                 elapsed_ns=elapsed, ns_per_sample=elapsed / samples)
 
 
-def survey_diagnostics(store: SessionStore | None, sessions: list[DriveSession], samples: int) -> dict:
+def survey_diagnostics(front: Front | None, sessions: list[DriveSession], samples: int) -> dict:
     """Compare saved observation streams. Source numbers apply only within this pair."""
     if type(samples) is not int or samples not in (0, 128, 1024):
         raise ValueError("Unknown sample set.")
     if not sessions:
         return dict(saved=dict(rows=[], sources=[]), synthetic=None)
-    if store is None or len(sessions) != 2:
+    if front is None or len(sessions) != 2:
         raise ValueError("Expected a pair of surveys.")
     totals = []
     surveys = []
     for session in sessions:
         timing = _SurveyTiming(session.sources)
-        result = _read(store, session.id, None, None, timing)
+        result = _read(front, session.id, None, None, timing)
         if result["state"] not in ("ok", "empty") or timing.truncated:
             raise ValueError("Cannot compare these recordings.")
         totals.append(result["rows"])

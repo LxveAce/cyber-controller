@@ -10,6 +10,7 @@ from flask import Flask
 
 from src.core.aircraft.captures import TRACK_HEADER
 from src.core.drive import exports, summary_csv
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.files import atomic_write
 from src.core.wardrive import WIGLE_HEADER
@@ -66,7 +67,8 @@ def test_group_preserves_parts_types_bands_and_originals(importer):
     rows = importer.store.read(saved.id, "observations", 0, 10).rows
     assert [row["band"] for row in rows] == ["2.4", "6", "", ""]
     assert [row["seq"] for row in rows] == [1, 2, 3, 4]
-    exported = read_wigle_file(exports.export(importer.store, saved.id, "wigle")[1].decode())
+    front = Front(importer.store, None, "")
+    exported = read_wigle_file(exports.export(front, saved.id, "wigle")[1].decode())
     assert [row["Type"] for row in exported.rows] == ["WIFI", "WIFI", "BLE", "BT"]
     assert exported.rows[0]["SSID"] == "One, two" and exported.rows[2]["MfgrId"] == "76"
 

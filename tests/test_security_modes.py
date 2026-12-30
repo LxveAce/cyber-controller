@@ -3,6 +3,7 @@ from itertools import product
 import pytest
 
 from src.core.drive import report
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.observation import Observation
 from src.core.field.security import Security, SecurityLabel, parse_security
@@ -118,7 +119,7 @@ def test_saved_groups_and_points(tmp_path):
     store = SessionStore(tmp_path)
     labels = ["WAPI", "MGT", "802.1X", "RSNA", "WPA2/3", "OWE", "DPP", "CHEAP", "", "Open"]
     rows = [sighting(i, auth=text) for i, text in enumerate(labels, 1)]
-    result = report.build_report(store, saved(store, *rows))
+    result = report.build_report(Front(store, None, ""), saved(store, *rows))
     assert {r["mode"]: r["count"] for r in result["security"] if r["count"]} == {
         "WAPI": 1, "EAP": 2, "WPA2": 1, "WPA2/3": 1, "OWE": 1, "WPA3": 1,
         "Unknown": 2, "Open": 1,

@@ -146,7 +146,7 @@ def bind(services):
         record = call.request["record"]
         if record not in call.document.objects:
             abort(404, "Choose a saved drive from this page.")
-        result = report.build_report(services.field.service("drive_store"), record)
+        result = report.build_report(services.field.service("survey"), record)
         keys = ("state", "message", "overview", "journey", "rows", "damaged_rows", "truncated")
         return dict(kind="driveReport", record=record,
                     **{k: result[k] for k in keys if k in result})

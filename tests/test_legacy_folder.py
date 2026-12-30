@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from src.core.drive.exports import _wigle
+from src.core.drive.front import Front
 from src.core.drive.legacy_folder import (
     RECOVERED,
     ROW_FILES,
@@ -30,6 +31,7 @@ from src.core.field.drive import DriveWarning
 from src.core.field.lines import Line
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind
+from src.core.field.streams import OBSERVATIONS
 from tests import drive_folders as drives
 
 CLEAN = (drives.clean_representative, drives.clean_full, drives.damaged_middle,
@@ -237,7 +239,9 @@ def test_parts_match_finished_files_and_wigle_slices(tmp_path, make):
         selected = [row for index, row in zip(indexes, rows) if index == part.index]
         assert len(selected) == part.rows
         if part.kind == FileKind.WIGLE:
-            assert _wigle(session, selected, None) == _wigle(session, rows, part.index)
+            front = Front(SessionStore(tmp_path), None, "")
+            records = front.records(session.id, OBSERVATIONS, part=part.index)
+            assert _wigle(session, selected, None) == _wigle(session, records, part.index)
         else:
             recorded = (path / part.filename).read_bytes().splitlines()
             assert [json.loads(line) for line in recorded] == [row.to_json() for row in selected]

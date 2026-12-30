@@ -8,6 +8,7 @@ import pytest
 
 from src.core.drive import summary_csv
 from src.core.drive.exports import export
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.codec import csv_field
 from src.core.field.drive import DrivePart
@@ -84,7 +85,8 @@ def survey(tmp_path):
 
 
 def test_session_wigle_and_parts(survey):
-    name, data, mime, _ = export(*survey, "wigle")
+    front, key = Front(survey[0], None, ""), survey[1]
+    name, data, mime, _ = export(front, key, "wigle")
     assert name.endswith(".wigle.csv") and mime == "text/csv"
     parsed = read_wigle_file(data.decode())
     assert parsed.preamble["device"] == "cyber-controller" and parsed.preamble["appRelease"] == "2.5"
@@ -92,15 +94,16 @@ def test_session_wigle_and_parts(survey):
     assert parsed.rows[0]["SSID"] == "'=A, \"B\"<& "
     assert parsed.rows[0]["CurrentLongitude"] == "-2.0000000"
     assert parsed.rows[1]["AuthMode"] == "Misc [LE]" and parsed.rows[1]["MfgrId"] == "0"
-    assert read_wigle_file(export(*survey, "wigle", 2)[1].decode()).rows == (parsed.rows[2],)
+    assert read_wigle_file(export(front, key, "wigle", 2)[1].decode()).rows == (parsed.rows[2],)
     with pytest.raises(ValueError):
-        export(*survey, "wigle", 3)
+        export(front, key, "wigle", 3)
     with pytest.raises(ValueError):
-        export(*survey, "other")
+        export(front, key, "other")
 
 
 def test_summary_counts_and_extremes_across_parts(survey):
-    text = export(*survey, "summary")[1].decode()
+    front, key = Front(survey[0], None, ""), survey[1]
+    text = export(front, key, "summary")[1].decode()
     assert sniff_kind("log.wigle.csv", text) is FileKind.SUMMARY
     assert wardrive_points(text) == []
     summary = summary_csv.read(text)
@@ -116,16 +119,17 @@ def test_summary_counts_and_extremes_across_parts(survey):
 
 
 def test_record_and_map_exports(survey):
-    records = json.loads(export(*survey, "json")[1])
+    front, key = Front(survey[0], None, ""), survey[1]
+    records = json.loads(export(front, key, "json")[1])
     assert len(records["observations"]) == 4 and records["observations"][3]["lat"] is None
-    rows = list(csv.DictReader(export(*survey, "csv")[1].decode().splitlines()))
+    rows = list(csv.DictReader(export(front, key, "csv")[1].decode().splitlines()))
     assert len(rows) == 4 and rows[0]["name"].startswith("'=") and float(rows[0]["lon"]) == -2
-    features = json.loads(export(*survey, "geojson")[1])["features"]
+    features = json.loads(export(front, key, "geojson")[1])["features"]
     assert len(features) == 4
     assert features[3]["geometry"] == {"type": "LineString", "coordinates": [[-2, 1], [-2, 0]]}
-    kml = ElementTree.fromstring(export(*survey, "kml")[1])
+    kml = ElementTree.fromstring(export(front, key, "kml")[1])
     assert kml.findtext(".//{*}name") == records["observations"][0]["name"]
-    gpx = ElementTree.fromstring(export(*survey, "gpx")[1])
+    gpx = ElementTree.fromstring(export(front, key, "gpx")[1])
     points = gpx.findall(".//{*}trkpt")
     assert len(points) == 2 and points[0].find("{*}ele") is None
     assert points[1].findtext("{*}time").endswith("Z")
@@ -143,7 +147,8 @@ def labeled(survey):
 
 
 def test_labels_group_without_becoming_addresses(labeled):
-    text = export(*labeled, "summary")[1].decode()
+    front, key = Front(labeled[0], None, ""), labeled[1]
+    text = export(front, key, "summary")[1].decode()
     summary = summary_csv.read(text)
     assert summary.bad == 0
     assert [(row["Type"], row["Name"], row["Sightings"]) for row in summary.rows if not row["MAC"]] == [
@@ -154,24 +159,26 @@ def test_labels_group_without_becoming_addresses(labeled):
     assert summary_csv.read(text.replace(",BLE,B,", ",WIFI,B,")).bad == 1
     assert summary_csv.read(text.replace(",BLE,B,", ",BLE,,")).bad == 1
 
-    wigle = read_wigle_file(export(*labeled, "wigle")[1].decode())
+    wigle = read_wigle_file(export(front, key, "wigle")[1].decode())
     assert wigle.preamble["omittedNoAddress"] == "4"
     assert len(wigle.rows) == 3 and wigle.bad == 0
-    assert "omittedNoAddress" not in read_wigle_file(export(*labeled, "wigle", 1)[1].decode()).preamble
+    assert "omittedNoAddress" not in read_wigle_file(
+        export(front, key, "wigle", 1)[1].decode()).preamble
 
 
 def test_label_and_missing_address_survive_downloads(labeled):
-    data = json.loads(export(*labeled, "json")[1])
+    front, key = Front(labeled[0], None, ""), labeled[1]
+    data = json.loads(export(front, key, "json")[1])
     tag = Observation.from_json(data["observations"][4])
     assert tag.address is None and tag.label == "A<&"
     assert to_wigle_row_full(tag) is None
-    rows = list(csv.DictReader(export(*labeled, "csv")[1].decode().splitlines()))
+    rows = list(csv.DictReader(export(front, key, "csv")[1].decode().splitlines()))
     assert rows[4]["address"] == "" and rows[4]["label"] == tag.label
-    point = json.loads(export(*labeled, "geojson")[1])["features"][3]["properties"]
+    point = json.loads(export(front, key, "geojson")[1])["features"][3]["properties"]
     assert point["address"] is None and point["label"] == tag.label
-    kml = ElementTree.fromstring(export(*labeled, "kml")[1])
+    kml = ElementTree.fromstring(export(front, key, "kml")[1])
     mark = kml.findall(".//{*}Placemark")[3]
     assert mark.findtext("{*}name") == tag.label and not mark.findtext("{*}description")
-    assert len(ElementTree.fromstring(export(*labeled, "gpx")[1]).findall(".//{*}trkpt")) == 2
+    assert len(ElementTree.fromstring(export(front, key, "gpx")[1]).findall(".//{*}trkpt")) == 2
     for fmt in ("wigle", "summary", "csv", "geojson", "kml", "json"):
-        assert tag.key.encode() not in export(*labeled, fmt)[1]
+        assert tag.key.encode() not in export(front, key, fmt)[1]

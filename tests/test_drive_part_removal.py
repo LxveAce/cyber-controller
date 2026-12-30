@@ -7,6 +7,7 @@ import pytest
 
 from src.core.drive import board_feed, service
 from src.core.drive.exports import export
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder, recover
 from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
@@ -183,7 +184,7 @@ def test_removed_part_leaves_every_export_and_later_files(field):
 
     store.delete_file(id, "parts", saved.parts[0].filename, confirm=True)
     for fmt in ("wigle", "csv", "json", "summary", "kml", "geojson"):
-        data = export(store, id, fmt)[1].lower()
+        data = export(Front(store, None, ""), id, fmt)[1].lower()
         assert FIRST.encode() not in data, fmt
         assert SECOND.encode() in data, fmt
     assert store.load(id).counts["rows"] == 1

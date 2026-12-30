@@ -7,12 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from tests.test_diagnostics_workspace import surveys
 from tests.test_drive_report import saved
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_survey_files import PAGE, desktop
-
 
 COMMAND = "drive-report.diagnose"
 LIST = "/api/drive/sessions?view=diagnostics&limit=500&cursor=0"
@@ -20,7 +20,7 @@ LIST = "/api/drive/sessions?view=diagnostics&limit=500&cursor=0"
 
 def install(app, folder):
     store = SessionStore(folder)
-    app.extensions["cc_field"]._services["drive_store"] = store
+    app.extensions["cc_field"]._services.update(drive_store=store, survey=Front(store, None, ""))
     return surveys(store)
 
 

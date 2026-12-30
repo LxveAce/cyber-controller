@@ -13,6 +13,7 @@ from src.core import log_files
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive import service
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.sdr.owner import ReceiverOwner
 from src.core.uploads.ledger import PENDING, Ledger
@@ -62,7 +63,7 @@ def desktop(root):
         drive = service.build(field)
         feed = BoardInput()
         field._services.update(
-            drive_store=store, drive=drive, receiver_owner=owner,
+            drive_store=store, survey=Front(store, None, ""), drive=drive, receiver_owner=owner,
             boards=BoardSource(feed, field.hub, field.device_manager),
             position=SimpleNamespace(status=lambda: dict(usable=False, age_seconds=123)),
             alert_watch=DriveWatch(field.hub, field.load_settings, root, store=store),

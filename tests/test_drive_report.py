@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from src.core.drive import report
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field import files
 from src.core.field.drive import DrivePart
@@ -31,10 +32,11 @@ def saved(store, *rows, parts=()):
 
 def test_first_classification_peak_signal_and_typed_counts(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     id = saved(store, sighting(), sighting(seconds=3, lat=40.00004, rssi=-50, auth="[ESS]"),
                sighting(2, 10, lat=40.001, auth="[WPA2-EAP]", frequency_mhz=5955),
                sighting(1, 30, lat=40.003, kind="ble"), sighting(1, 30, kind="bt"))
-    data = report.build_report(store, id)
+    data = report.build_report(front, id)
     assert data["state"] == "ok"
     assert data["overview"] == dict(wifi=2, bluetooth=2, ble=1, bt=1, devices=4)
     assert data["wigle"]["networks"] == 2
@@ -51,9 +53,10 @@ def test_first_classification_peak_signal_and_typed_counts(tmp_path):
 
 def test_an_unknown_label_is_counted_apart_from_open(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     labels = ("[ESS]", "", "garbage", "WPA2_PSK")
     sid = saved(store, *(sighting(i, auth=label) for i, label in enumerate(labels, 1)))
-    data = report.build_report(store, sid)
+    data = report.build_report(front, sid)
     assert [(row["mode"], row["count"]) for row in data["security"]] == [
         ("Open", 1), ("WEP", 0), ("WPA", 0), ("WPA2", 1), ("WPA2/3", 0),
         ("WPA3", 0), ("OWE", 0), ("EAP", 0), ("WAPI", 0),
@@ -67,38 +70,41 @@ def test_an_unknown_label_is_counted_apart_from_open(tmp_path):
 
 def test_part_uses_export_offsets_and_only_placed_rows(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     parts = tuple(DrivePart(i, f"{i}.csv", FileKind.WIGLE, 1, 0, None, "complete", 1200)
                   for i in range(2))
     id = saved(store, sighting(lat=None, lon=None), sighting(), sighting(2, kind="ble"), parts=parts)
-    assert report.build_report(store, id, 0)["score"] == 60
-    data = report.build_report(store, id, 1)
+    assert report.build_report(front, id, 0)["score"] == 60
+    data = report.build_report(front, id, 1)
     assert data["rows"] == 1 and data["grade"] is None
     assert data["journey"]["per_km"] is data["journey"]["per_minute"] is None
-    assert report.build_report(store, id, 2)["state"] == "missing"
+    assert report.build_report(front, id, 2)["state"] == "missing"
 
 
 def test_empty_damaged_and_cancelled_reads(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     id = saved(store)
-    assert report.build_report(store, id)["state"] == "empty"
+    assert report.build_report(front, id)["state"] == "empty"
     store.append(id, "observations", [{}])
-    assert report.build_report(store, id)["state"] == "damaged"
+    assert report.build_report(front, id)["state"] == "damaged"
     store.append(id, "observations", [sighting()])
-    assert report.build_report(store, id)["damaged_rows"] == 1
+    assert report.build_report(front, id)["damaged_rows"] == 1
     files.append_bytes(store.session_dir(id) / "observations.jsonl", b'{"torn"')
-    data = report.build_report(store, id)
+    data = report.build_report(front, id)
     assert (data["state"], data["rows"], data["damaged_rows"]) == ("damaged", 1, 2)
-    assert report.build_report(store, id, cancelled=lambda: True)["state"] == "cancelled"
+    assert report.build_report(front, id, cancelled=lambda: True)["state"] == "cancelled"
     live = store.create("live", "Recording")
-    assert report.build_report(store, live.id)["state"] == "active"
-    assert report.build_report(store, id)["state"] == "busy"
+    assert report.build_report(front, live.id)["state"] == "active"
+    assert report.build_report(front, id)["state"] == "busy"
 
 
 def test_comparison_keeps_band_losses_and_uses_first_times(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     a = saved(store, sighting(), sighting(2, 120), sighting(2, 240), sighting(3, 5, frequency_mhz=5955))
     b = saved(store, sighting(), sighting(4, 10), sighting(5, 15), sighting(3, 5, frequency_mhz=None))
-    result = report.compare(store, a, b)
+    result = report.compare(front, a, b)
     low, _, high = result["bands"]
     assert (low["union"], low["shared"], low["shared_fraction"]) == (4, 1, 0.5)
     assert (low["a_per_minute"], low["b_per_minute"]) == (1, 3)
@@ -108,6 +114,7 @@ def test_comparison_keeps_band_losses_and_uses_first_times(tmp_path):
 
 def test_page_cancellation_and_cache_after_a_complete_read(tmp_path, monkeypatch):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     id = saved(store, *([sighting()] * 2000), sighting(2))
     cursors = []
     read = store.read
@@ -117,8 +124,8 @@ def test_page_cancellation_and_cache_after_a_complete_read(tmp_path, monkeypatch
         return read(session, stream, cursor, limit)
 
     monkeypatch.setattr(store, "read", counted)
-    assert report.build_report(store, id, cancelled=lambda: bool(cursors))["state"] == "cancelled"
+    assert report.build_report(front, id, cancelled=lambda: bool(cursors))["state"] == "cancelled"
     assert cursors == [0]
-    assert report.build_report(store, id)["rows"] == 2001
-    assert report.build_report(store, id)["overview"]["devices"] == 2
+    assert report.build_report(front, id)["rows"] == 2001
+    assert report.build_report(front, id)["overview"]["devices"] == 2
     assert cursors == [0, 0, 2000]

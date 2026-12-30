@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core.drive import report
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
 from src.core.field.source import FileKind
@@ -66,7 +67,8 @@ def desktop(root):
             app = stack.enter_context(factory())
         app.config["WORKSPACE_ENABLED"] = True
         store = SessionStore(root)
-        app.extensions["cc_field"]._services["drive_store"] = store
+        app.extensions["cc_field"]._services.update(
+            drive_store=store, survey=Front(store, None, ""))
         a = save(store, [
             sighting(1, rssi=-71), sighting(1, 5, lat=40.001, rssi=-44),
             sighting(2, 10, lat=40.002, rssi=-85, auth="unknown"),
@@ -105,10 +107,12 @@ def opened(tmp_path):
 
 
 def expected(store, event):
+    front = Front(store, None, "")
     data = event["request"]
     if event["id"] == COMPARE:
-        return report.compare(store, data["a"], data["b"])
-    result = report.build_report(store, data["session"], None if data["part"] == -1 else data["part"])
+        return report.compare(front, data["a"], data["b"])
+    result = report.build_report(front, data["session"],
+                                 None if data["part"] == -1 else data["part"])
     result["name"] = "[withheld]"
     return json.loads(json.dumps(result))
 
@@ -195,7 +199,7 @@ def test_lap_direction_denominators_and_loss(opened):
     send, store, (a, b, damaged, _), _headers = opened
     for x, y in [(a, b), (b, a), (a, damaged)]:
         reply = send(COMPARE, dict(a=x, b=y, ticket=1)).json["result"]
-        assert reply["result"] == report.compare(store, x, y)
+        assert reply["result"] == report.compare(Front(store, None, ""), x, y)
         assert reply["partial"]
         if y == damaged:
             assert reply["state"] == "damaged" and reply["sources"]["B"]["damaged"] == 2

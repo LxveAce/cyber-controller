@@ -352,7 +352,7 @@ def test_a_wigle_part_of_a_folder_is_what_its_export_holds(tmp_path, store, make
     front = Front(store, None, "")
     stored = whole(store, id, "observations")
     for part, place in zip(store.load(id).parts, (2, 4), strict=True):
-        text = exports.export(store, id, "wigle", part.index)[1].decode()
+        text = exports.export(front, id, "wigle", part.index)[1].decode()
         records = list(front.records(id, OBSERVATIONS, part=part.index))
         assert text.splitlines()[2:] == [
             csv_line(to_wigle_row_full(one), WIGLE_NUMERIC) for one in records] != []

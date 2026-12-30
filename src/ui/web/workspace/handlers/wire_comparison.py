@@ -1,6 +1,7 @@
 """Read aggregate evidence from retained Drive sessions."""
 
 from collections import Counter, defaultdict
+from copy import deepcopy
 from threading import Event, Lock
 from time import monotonic_ns
 
@@ -23,8 +24,8 @@ def _current(call):
     return {"READ"}, set()
 
 
-def _saved(store):
-    return {s.id: s for s in store.list() if s.state in ("stopped", "incomplete")}
+def _saved(front):
+    return {s.id: s for s in front.sessions() if s.state in ("stopped", "incomplete")}
 
 
 def _describe(saved):
@@ -39,8 +40,7 @@ def _describe(saved):
 class _Contributions:
     """Follow the same part boundaries and first-sighting rules as the report."""
 
-    def __init__(self, store):
-        self.store = store
+    def __init__(self):
         self.sources = Counter()
         self.kinds = Counter()
         self.peaks = {}
@@ -48,16 +48,8 @@ class _Contributions:
         self.break_rows = []
         self.route = report._Journey()
         self.lap = report._Lap()
-        self.rows = self.breaks = self.unknown = self.withheld = self.unplaced = 0
+        self.rows = self.breaks = self.unknown = self.unplaced = 0
         self.truncated = False
-
-    def read(self, record, stream, cursor, limit):
-        page = self.store.read(record, stream, cursor, limit)
-        # The observation decoder ignores extra fields, including withholding markers.
-        for row in page.rows:
-            if row.get("withheld") or row.get("session_id") not in (None, record):
-                self.withheld += 1
-        return page
 
     def add(self, obs):
         self.rows += 1
@@ -97,35 +89,27 @@ class _Contributions:
                     rate_seconds=seconds)
 
 
-def _stamp(store, record, part):
-    try:
-        return report._fingerprint(store, record, part)
-    except FileNotFoundError:
-        return None
-
-
-def _evidence(store, saved, part, stamp, cache, cancelled):
+def _evidence(front, saved, part, stamp, cache, cancelled):
     source = _describe(saved)
     source["files"] = [dict(format=f.kind.value, origin=f.origin, accepted=f.rows_ok, rejected=f.rows_bad)
                        for f in saved.files if f.kind in (FileKind.WIGLE, FileKind.CC_JSON)]
-    cached = cache.get(stamp)
-    if cached:
-        return dict(source, **cached["counts"], cached=True)
-    contributions = _Contributions(store)
-    scan = report._scan(contributions, saved, contributions, part, cancelled)
+    if stamp and (cached := cache.get(stamp)):
+        return dict(source, **deepcopy(cached["counts"]), cached=True)
+    contributions = _Contributions()
+    scan = report._scan(front, saved, contributions, part, cancelled)
     if scan["state"] == "cancelled":
         return None
-    if contributions.withheld:
-        return dict(source, withheld=contributions.withheld)
+    if scan["state"] == "withheld":
+        return scan
     counts = dict(rows=scan["rows"], damaged=scan["damaged_rows"], withheld=0,
                   **contributions.summary())
-    if stamp and stamp == _stamp(store, saved.id, part) and not cancelled():
-        cache.put(stamp, dict(at=monotonic_ns(), counts=counts))
+    if stamp and stamp == report._stamp(front, saved.id, part) and not cancelled():
+        cache.put(stamp, dict(at=monotonic_ns(), counts=deepcopy(counts)))
     return dict(source, **counts, cached=False)
 
 
-def _read(store, data, cache, cancelled):
-    saved = _saved(store)
+def _read(front, data, cache, cancelled):
+    saved = _saved(front)
     pair = "a" in data
     ids = [data["a"], data["b"]] if pair else [data["session"]]
     if any(key not in saved for key in ids):
@@ -135,27 +119,26 @@ def _read(store, data, cache, cancelled):
     part = None if pair or data["part"] == -1 else data["part"]
     if part is not None and not any(p["index"] == part for p in _describe(saved[ids[0]])["parts"]):
         abort(400, "Choose a saved WiGLE part.")
-    if store.open_incomplete():
+    if front.folders.open_incomplete():
         return dict(state="busy", message="Wait for recording to stop before reading saved drives.")
 
-    stamps = [_stamp(store, key, part) for key in ids]
+    stamps = [report._stamp(front, key, part) for key in ids]
     sources = {}
     for side, key, stamp in zip(("A", "B") if pair else ("A",), ids, stamps, strict=True):
         if cancelled():
             return None
-        source = _evidence(store, saved[key], part, stamp, cache, cancelled)
+        source = _evidence(front, saved[key], part, stamp, cache, cancelled)
         if source is None or cancelled():
             return None
         if source["withheld"]:
-            return dict(state="withheld", record=key, withheld=source["withheld"],
-                        message="Withheld or unrelated rows prevent a reliable report.")
+            return dict(source, record=key)
         sources[side] = source
 
     if pair:
-        result = report.compare(store, *ids, cancelled=cancelled)
+        result = report.compare(front, *ids, cancelled=cancelled)
     else:
-        result = report.build_report(store, ids[0], part, cancelled=cancelled)
-    if stamps != [_stamp(store, key, part) for key in ids]:
+        result = report.build_report(front, ids[0], part, cancelled=cancelled)
+    if stamps != [report._stamp(front, key, part) for key in ids]:
         abort(409, "A saved drive changed during the read. Read it again.")
     partial = any(s["incomplete"] or s["dropped"] or s["damaged"] or
                   any(f["rejected"] for f in s["files"]) for s in sources.values())
@@ -170,10 +153,10 @@ def bind(services):
     cache = BoundedTable(4, retire_first=lambda entry: (entry["at"],))
 
     def storage():
-        store = services.field.service("drive_store")
-        if store is None:
+        front = services.field.service("survey")
+        if front is None:
             abort(503, "Drive storage is unavailable.")
-        return store
+        return front
 
     def listing(call):
         _current(call)

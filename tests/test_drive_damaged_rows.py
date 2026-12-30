@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.core.drive import exports, store
+from src.core.drive.front import Front
 from src.core.field.drive import DriveWarning
 from tests.test_boards_workspace import ONE, ROOT, TWO, selection
 from tests.test_boards_workspace import field as field
@@ -126,7 +127,7 @@ def fixed_clock(monkeypatch):
 
 def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
     def check(fmt, count, addresses):
-        _, payload, _, damaged = exports.export(drive.store, drive.id, fmt)
+        _, payload, _, damaged = exports.export(Front(drive.store, None, ""), drive.id, fmt)
         assert damaged == count
         response = drive.client.get(drive.path + "/export?format=" + fmt)
         assert response.status_code == 200
@@ -157,13 +158,13 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
         check(fmt, 1, (ONE, THREE))
 
     folder = survey[0].session_dir(survey[1])
-    assert exports.export(*survey, "wigle", 2)[3] is None
+    front = Front(survey[0], None, "")
+    assert exports.export(front, survey[1], "wigle", 2)[3] is None
     rows = folder / "observations.jsonl"
     first, rest = rows.read_bytes().split(b"\n", 1)
     rows.write_bytes(json.dumps(dict(json.loads(first), address="not an address")).encode()
                      + b"\n" + rest)
-    with pytest.raises(ValueError, match="invalid Observation.address"):
-        exports.export(*survey, "wigle", 2)
+    assert exports.export(front, survey[1], "wigle", 2)[3] is None
 
 
 @pytest.mark.parametrize(("case", "fmt"), [
@@ -233,7 +234,9 @@ def test_export_date_limit(field, survey, stream, when):
             if fmt == "gpx":
                 assert response.text.count("<trkpt ") == 2 - int(omitted)
     if stream == "observations" and when == 170000000000:
-        assert field.client.get(url + "wigle&part=1").status_code == 400
+        part = field.client.get(url + "wigle&part=1")
+        assert part.status_code == 200 and part.headers["X-Drive-Damaged-Rows"] == "1"
+        assert THREE not in part.text and "02:00:00:00:00:AA" in part.text.upper()
 
 
 def test_half_a_surrogate_pair_keeps_its_row(drive):
@@ -266,6 +269,6 @@ def test_a_clean_folder_exports_the_bytes_it_did(survey):
         "gpx": "617643ad0cbea6d2d452c9888b94d54af27dcfbf8bce23aeb2b4a730d18be1b7",
     }
     for fmt, expected in digests.items():
-        _, payload, _, damaged = exports.export(*survey, fmt)
+        _, payload, _, damaged = exports.export(Front(survey[0], None, ""), survey[1], fmt)
         assert sha256(payload).hexdigest() == expected
         assert damaged == 0

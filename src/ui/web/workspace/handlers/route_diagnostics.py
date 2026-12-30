@@ -53,7 +53,8 @@ def bind(services):
         a, b = data["a"], data["b"]
         if (a or b) and (not a or not b or a == b):
             abort(400, "Choose two different saved surveys or leave both blank.")
-        store = services.field.service("drive_store") if a else None
+        front = services.field.service("survey") if a else None
+        store = front.folders if front else None
         sessions = []
         if a and store is None:
             abort(503, "Saved surveys are unavailable.")
@@ -63,7 +64,7 @@ def bind(services):
                 if a not in saved or b not in saved:
                     abort(409, "A survey is unavailable. Reopen Drive.")
                 sessions = [saved[a], saved[b]]
-            result = report.survey_diagnostics(store, sessions, data["samples"])
+            result = report.survey_diagnostics(front, sessions, data["samples"])
         except (OSError, ValueError, RecursionError):
             abort(400, "Check the sample size and choose intact, completed surveys after recording stops.")
         return dict(kind="driveDiagnostics", **result, prerequisites=checks,

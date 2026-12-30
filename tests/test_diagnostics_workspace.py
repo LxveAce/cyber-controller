@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core.drive import report
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.source import SourceRef
 from tests.test_drive_report import saved, sighting
@@ -22,8 +23,9 @@ def surveys(store):
 
 def test_saved_sources_align_without_exporting_identity(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     pair = surveys(store)
-    result = report.survey_diagnostics(store, pair, 128)
+    result = report.survey_diagnostics(front, pair, 128)
     assert result["saved"]["rows"] == [4, 2]
     board, ble = result["saved"]["sources"]
     assert board["family"] == "board"
@@ -37,26 +39,28 @@ def test_saved_sources_align_without_exporting_identity(tmp_path):
 
 def test_parser_measures_only_the_repeated_synthetic_dataset(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     pair = surveys(store)
     with patch.object(report.wardrive_import, "read_wigle_file",
                       wraps=report.wardrive_import.read_wigle_file) as parser:
         for size in (128, 128, 1024):
-            trial = report.survey_diagnostics(store, pair, size)["synthetic"]
+            trial = report.survey_diagnostics(front, pair, size)["synthetic"]
             data = parser.call_args.args[0]
             assert trial["samples"] == size == len(data.splitlines()) - 2
             assert trial["bytes"] == len(data.encode()) and "Lab" not in data
             assert trial["ns_per_sample"] == trial["elapsed_ns"] / size > 0
         assert parser.call_args_list[0] == parser.call_args_list[1]
-        assert report.survey_diagnostics(store, pair, 0)["synthetic"] is None
+        assert report.survey_diagnostics(front, pair, 0)["synthetic"] is None
         empty = [store.load(saved(store)), store.load(saved(store))]
-        assert report.survey_diagnostics(store, empty, 128)["synthetic"] is None
-        assert report.survey_diagnostics(store, [], 128)["synthetic"] is None
+        assert report.survey_diagnostics(front, empty, 128)["synthetic"] is None
+        assert report.survey_diagnostics(front, [], 128)["synthetic"] is None
         assert parser.call_count == 3
 
 
 def test_incomplete_comparison_never_runs_trial(tmp_path):
     store = SessionStore(tmp_path)
+    front = Front(store, None, "")
     pair = surveys(store)
     store.append(pair[0].id, "observations", [{}])
     with pytest.raises(ValueError), patch.object(report, "_parser_trial", side_effect=AssertionError):
-        report.survey_diagnostics(store, pair, 128)
+        report.survey_diagnostics(front, pair, 128)

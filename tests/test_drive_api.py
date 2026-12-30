@@ -11,6 +11,7 @@ import pytest
 from flask import Flask
 
 from src.core.drive import service, store
+from src.core.drive.front import Front
 from src.core.field.aircraft import Aircraft
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
@@ -49,6 +50,7 @@ def drive(tmp_path, monkeypatch):
         load_settings=lambda: settings, patch_settings=patch, hub=FieldHub(), service=services.get,
     )
     services["drive_store"] = store.build(ctx)
+    services["survey"] = Front(services["drive_store"], None, "")
     services["drive_store"].delete = Mock()
     services["drive"] = service.build(ctx)
     app = Flask(__name__)

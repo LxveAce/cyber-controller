@@ -15,6 +15,7 @@ import pytest
 from src.config import settings
 from src.core.drive import service
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
 from src.core.uploads import keys
@@ -49,9 +50,10 @@ def opened(root):
         # Three callers of opened still check registration counts under the old names.
         ingestor.add_event_observer = ingestor.feed.on = Mock(wraps=ingestor.feed.on)
         ingestor.remove_event_observer = ingestor.feed._close = Mock(wraps=ingestor.feed._close)
+        store = SessionStore(root)
         field._services.update(
             boards=BoardSource(ingestor, field.hub, field.device_manager),
-            drive_store=SessionStore(root),
+            drive_store=store, survey=Front(store, None, ""),
             position=SimpleNamespace(
                 status=lambda: dict(usable=True, sure=True, age_seconds=1.25),
                 nearest=lambda at: Fix(at, 1.5, 2.5, None, None, None, None, 3, "3d", 5,

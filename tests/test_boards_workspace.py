@@ -6,6 +6,7 @@ import pytest
 from flask import Flask
 
 from src.core.drive import board_feed, service
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
@@ -43,6 +44,7 @@ def field(tmp_path, monkeypatch):
         admit=StopOrder().admit,
         requires_auth=lambda view: view, requires_csrf=lambda view: view,
     )
+    services["survey"] = Front(services["drive_store"], None, "")
     services["boards"] = board_feed.build(ctx)
     services["drive"] = service.build(ctx)
     app = Flask(__name__)
@@ -163,6 +165,7 @@ def test_reopen_interrupted_checkpoint_preserves_first_board_and_combined_export
     recorder._stop.set()
     field.services["drive"].close()
     field.services["drive_store"] = SessionStore(tmp_path)
+    field.services["survey"] = Front(field.services["drive_store"], None, "")
     field.services["drive"] = service.build(field.ctx)
     resumed = client.post(path + "/resume?boards=1", json={}).json
     assert resumed["origin"] == "recovered"

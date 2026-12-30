@@ -16,6 +16,7 @@ from src.core import gps_tracker
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive import recorder, service
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.geo import position
 from src.models.device import Device
@@ -47,6 +48,7 @@ class Replay:
         self.watch = DriveWatch(field.hub, field.load_settings, root, store=self.store)
         self.drive = service.build(field)
         field._services.update(boards=self.boards, drive_store=self.store,
+                               survey=Front(self.store, None, ""),
                                position=position.build(field), alert_watch=self.watch,
                                drive=self.drive)
         field.service("position").start()

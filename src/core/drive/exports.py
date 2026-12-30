@@ -1,15 +1,16 @@
 """In-memory downloads of stored survey observations and tracks."""
 
+import gzip
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from itertools import islice
 
+from src.core.aircraft import files as aircraft
 from src.core.field.codec import export_epoch
 from src.core.field.drive import DriveSession
-from src.core.field.geo import TrackPoint
-from src.core.field.observation import Observation
 from src.core.field.source import FileKind
+from src.core.field.streams import AIRCRAFT, MESH_NODES, OBSERVATIONS, TRACK
+from src.core.lora.files import write_mesh_files
 from src.core.wardrive import (
     WIGLE_HEADER,
     WIGLE_NUMERIC,
@@ -21,7 +22,9 @@ from src.core.wardrive import (
 
 from . import summary_csv
 from .board_feed import session_ports
-from .store import SessionStore
+from .front import Front
+
+SNAPSHOTS = {AIRCRAFT.name: AIRCRAFT, "mesh": MESH_NODES}
 
 
 @dataclass
@@ -29,29 +32,18 @@ class _RowCounts:
     readable: int = 0
     damaged: int = 0
 
-
-def _records(store, session_id, stream, record, counts=None, *, date_field: str | None = None):
-    cursor = 0
-    while True:
-        page = store.read(session_id, stream, cursor, 4096)
-        if counts is not None:
-            counts.damaged += page.dropped
-        for row in page.rows:
-            try:
-                item = record.from_json(row)
-                if date_field is not None:
+    def read(self, front, id, source, *, part=None, date_field=None):
+        records = front.records(id, source, part=part)
+        for item in records:
+            if date_field:
+                try:
                     export_epoch(getattr(item, date_field))
-            except ValueError:
-                if counts is None:
-                    raise
-                counts.damaged += 1
-                continue
-            if counts is not None:
-                counts.readable += 1
+                except ValueError:
+                    self.damaged += 1
+                    continue
+            self.readable += 1
             yield item
-        if not page.rows or page.next_cursor <= cursor:
-            return
-        cursor = page.next_cursor
+        self.damaged += records.damaged
 
 
 def _combined(placed):
@@ -70,17 +62,6 @@ def _wigle(session: DriveSession, observations, part: int | None) -> str:
     placed = (obs for obs in observations if obs.lat is not None and obs.rssi is not None)
     if part is None and len(session_ports(session)) > 1:
         placed = _combined(placed)
-    if part is not None:
-        start = 0
-        for entry in session.parts:
-            if entry.kind != FileKind.WIGLE:
-                continue
-            if entry.index == part:
-                placed = islice(placed, start, start + entry.rows)
-                break
-            start += entry.rows
-        else:
-            raise ValueError("unknown WiGLE part")
     lines = [wigle_preamble(session.app_version), WIGLE_HEADER]
     omitted = 0
     for obs in placed:
@@ -160,23 +141,27 @@ def _gpx(track) -> str:
     return "\n".join(lines)
 
 
-def export(store: SessionStore, id: str, fmt: str,
+def export(front: Front, id: str, fmt: str,
            part: int | None = None) -> tuple[str, bytes, str, int | None] | None:
     """Return the download and unread count, or None if every input row was damaged."""
-    session = store.load(id)
-    counts = _RowCounts() if part is None else None
-    observations = _records(store, id, "observations", Observation, counts,
-                            date_field="heard_at" if fmt in ("wigle", "summary") else None)
-    track = _records(store, id, "track", TrackPoint, counts,
-                     date_field="time_utc" if fmt == "gpx" else None)
+    session = front.session(id)
+    if part is not None:
+        if fmt != "wigle" or type(part) is not int:
+            raise ValueError("expected a WiGLE part index")
+        if not any(p.index == part and p.kind == FileKind.WIGLE for p in session.parts):
+            raise ValueError("unknown WiGLE part")
+
+    counts = _RowCounts()
+    observations = counts.read(front, id, OBSERVATIONS, part=part,
+                               date_field="heard_at" if fmt in ("wigle", "summary") else None)
+    track = counts.read(front, id, TRACK, date_field="time_utc" if fmt == "gpx" else None)
 
     def attachment(name, text, mime):
-        if counts is not None and counts.damaged and not counts.readable:
+        if counts.damaged and not counts.readable:
             return None
-        return name, text.encode(), mime, counts.damaged if counts is not None else None
+        unread = counts.damaged if part is None or counts.damaged else None
+        return name, text.encode(), mime, unread
 
-    if part is not None and (fmt != "wigle" or type(part) is not int):
-        raise ValueError("expected a WiGLE part index")
     if fmt == "wigle":
         text = _wigle(session, observations, part)
         stem = id if part is None else f"{id}-{part}"
@@ -194,12 +179,72 @@ def export(store: SessionStore, id: str, fmt: str,
         data = _geojson(observations, track)
         mime = "application/geo+json"
     elif fmt == "json":
+        # The database makes the next index explicit even when the parts already imply it.
+        implicit = replace(session, next_part=None)
+        if session.next_index() == implicit.next_index():
+            session = implicit
         data = {
             "session": session.to_json(),
-            "observations": [obs.to_json() for obs in observations],
-            "track": [point.to_json() for point in track],
+            OBSERVATIONS.name: [obs.to_json() for obs in observations],
+            TRACK.name: [point.to_json() for point in track],
         }
         mime = "application/json"
     else:
         raise ValueError("unknown survey format")
     return attachment(f"{id}.{fmt}", json.dumps(data, allow_nan=False), mime)
+
+
+def snapshot_files(front: Front, id: str, fmt: str, *,
+                   at: float | None = None) -> tuple[dict[str, bytes], int] | None:
+    """Return the unzipped members and unread count, or None for wholly damaged data."""
+    table = SNAPSHOTS.get(fmt)
+    if table is None:
+        raise ValueError("unknown snapshot format")
+    stem = "quartermaster_" + id
+    kept = front.kept(id, table, limit=20_000)
+    rows = list(kept)
+    damaged = kept.damaged
+
+    def write(records):
+        stored = [one.row for one in records]
+        if table is AIRCRAFT:
+            return aircraft.write_drive_files(stored, stem)
+        return write_mesh_files(stored, (), stem)
+
+    try:
+        files = write(rows)
+    except (ValueError, OSError, OverflowError):
+        # The system date formatter may refuse a valid stored timestamp.
+        readable = []
+        for row in rows:
+            try:
+                write([row])
+            except (ValueError, OSError, OverflowError):
+                damaged += 1
+            else:
+                readable.append(row)
+        rows = readable
+        files = write(rows)
+    if not files:
+        if damaged:
+            return None
+        raise FileNotFoundError
+    if at is not None:
+        _at_export_time(files, stem, fmt, rows, at)
+    return files, damaged
+
+
+def _at_export_time(files, stem, fmt, rows, at):
+    # The writers stamp both the gzip header and the snapshot. Compare at one instant.
+    name = f"{stem}.{fmt}.json.gz"
+    raw = gzip.decompress(files[name])
+    now = json.loads(raw)["now"]
+    if fmt == AIRCRAFT.name:
+        # Aircraft ages are relative to the stamp. Only replace bytes the encoder reproduces.
+        planes = [one.record for one in rows]
+        if aircraft._encode(planes, stem, now)[name] == files[name]:
+            files[name] = aircraft._encode(planes, stem, at)[name]
+    else:
+        stamp = b'"now":' + str(now).encode()
+        raw = raw.replace(stamp, b'"now":' + str(at).encode(), 1)
+        files[name] = gzip.compress(raw, mtime=int(at))

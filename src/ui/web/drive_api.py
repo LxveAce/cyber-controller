@@ -154,9 +154,9 @@ def warning_recorder(ctx):
     return current, state["state"] == "stopping"
 
 
-def _download(store, session_id, fmt, part):
+def _download(store, front, session_id, fmt, part):
     if fmt not in ("aircraft", "mesh"):
-        return exports.export(store, session_id, fmt, part)
+        return exports.export(front, session_id, fmt, part)
     if part is not None:
         raise ValueError
     stem = "quartermaster_" + session_id
@@ -378,7 +378,7 @@ def register(app, ctx):
     @ctx.requires_auth
     @_respond
     def drive_report(id):
-        return report.build_report(service("drive_store"), id, _part())
+        return report.build_report(service("survey"), id, _part())
 
     @app.route("/api/drive/compare")
     @ctx.requires_auth
@@ -386,7 +386,7 @@ def register(app, ctx):
     def drive_compare():
         a = identifier(request.args.get("a"))
         b = identifier(request.args.get("b"))
-        return report.compare(service("drive_store"), a, b)
+        return report.compare(service("survey"), a, b)
 
     @app.route("/api/drive/sessions/<id>/export")
     @ctx.requires_auth
@@ -395,7 +395,7 @@ def register(app, ctx):
         store = service("drive_store")
         if store.load(id).state not in ("stopped", "incomplete"):
             return {"error": "Finish recording before exporting."}, 409
-        download = _download(store, id, request.args.get("format"), _part())
+        download = _download(store, service("survey"), id, request.args.get("format"), _part())
         if download is None:
             return {"error": "None of the saved rows could be read."}, 409
         name, payload, mime, damaged = download

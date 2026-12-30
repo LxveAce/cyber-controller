@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import pytest
 
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field import files
@@ -72,6 +73,7 @@ def opened(root):
         drive.resume = Mock(side_effect=resume)
         drive.preferences = Mock(return_value={"drive": {"part_rows": 1000}})
         receipts = {"sample": {"state": "done"}, "wigle": {"state": "unconfirmed"}}
+        field._services["survey"] = Front(store, None, "")
         field._services.update(drive_store=store, drive=drive, uploads=SimpleNamespace(
             outcomes=lambda digest: receipts))
         field.audit = Mock()
