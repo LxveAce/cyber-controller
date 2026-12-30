@@ -1,0 +1,10 @@
+{
+  "src/core/observe/store.py": {
+    "_Held.put": {
+      "reason": "A_LIVE_LIST",
+      "counts": {"popitem(last=False)": 1},
+      "why": "The row seen longest ago goes for a new one at the limit.",
+      "count": "dropped"
+    }
+  }
+}
