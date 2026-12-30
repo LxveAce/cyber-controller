@@ -1,9 +1,7 @@
-"""Offline structural validation for current LxveOS ESP-IDF merged images.
+"""Offline ESP image reader and structural validation for current LxveOS ESP-IDF merged images.
 
-This module deliberately does not import esptool, invoke a command, access the network, or inspect
-hardware.  It recognizes only the narrow plaintext image layouts admitted by
-``FirmwareArtifact@1``: ESP32 and ESP32-S3 images built by ESP-IDF v6.0.2 for 4 MiB or 8 MiB DIO
-flash at 80 MHz.  Authenticity and live device compatibility remain separate gates.
+The LxveOS policy admits only ESP32 and ESP32-S3 images built by ESP-IDF v6.0.2 for 4 MiB
+or 8 MiB DIO flash at 80 MHz. Authenticity and live device compatibility remain separate gates.
 """
 
 from __future__ import annotations
@@ -13,11 +11,13 @@ import hashlib
 import io
 import json
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Mapping
 
 ESP_IMAGE_MAGIC = 0xE9
 ESP_IMAGE_HEADER_SIZE = 24
+ESP8266_ROM = "ESP8266 ROM"
 ESP_PARTITION_TABLE_OFFSET = 0x8000
 ESP_PARTITION_TABLE_SIZE = 0xC00
 ESP_PARTITION_SECTOR_END = 0x9000
@@ -83,6 +83,19 @@ class SemanticValidationError(ValueError):
 
 
 EspSemanticError = SemanticValidationError
+
+
+class ImageError(EspSemanticError):
+    """A structural fault at a known byte of the file."""
+
+    def __init__(self, rule: str, offset: int, message: str):
+        super().__init__(message)
+        self.rule = rule
+        self.offset = offset
+
+
+class UnsupportedLayout(EspSemanticError):
+    """The reader cannot determine the end of this image."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +189,8 @@ def _require_region(
         raise EspSemanticError(f"{label} has a negative bound")
     end = start + length
     if end < start or end > region_end or end > len(view):
-        raise EspSemanticError(
+        raise ImageError(
+            "truncated", start,
             f"{label} is truncated or crosses its region (offset=0x{start:x}, size={length})"
         )
     return view[start:end]
@@ -227,6 +241,85 @@ def _in_range(value: int, bounds: tuple[int, int]) -> bool:
     return bounds[0] <= value < bounds[1]
 
 
+class EspImageReader:
+    """Read the header first so callers can apply policy before walking the segments."""
+
+    def __init__(self, view: memoryview, start: int, region_end: int, kind: str):
+        self.view = view
+        self.start = start
+        self.region_end = region_end
+        self.kind = kind
+        self.header_size = 8 if kind == ESP8266_ROM else ESP_IMAGE_HEADER_SIZE
+        header = _require_region(view, start, self.header_size, region_end, kind)
+        if header[0] != ESP_IMAGE_MAGIC:
+            raise ImageError(
+                "magic", start,
+                f"{kind} image at 0x{start:x} has invalid magic 0x{header[0]:02x}",
+            )
+        self.segment_count = header[1]
+        if not 1 <= self.segment_count <= ESP_IMAGE_MAX_SEGMENTS:
+            raise UnsupportedLayout(
+                f"{kind} image segment count {self.segment_count} is outside "
+                f"1..{ESP_IMAGE_MAX_SEGMENTS}"
+            )
+        self.spi_mode = header[2]
+        self.flash_frequency = header[3] & 0x0F
+        self.flash_size_code = header[3] >> 4
+        self.entry_addr = struct.unpack_from("<I", header, 4)[0]
+        if kind == ESP8266_ROM:
+            self.chip_id = self.min_revision = self.max_revision = self.hash_appended = None
+        else:
+            self.chip_id = struct.unpack_from("<H", header, 12)[0]
+            self.min_revision, self.max_revision = struct.unpack_from("<HH", header, 15)
+            self.hash_appended = header[23]
+
+    def walk(self, observe: Callable[[str], None]) -> tuple[int, tuple[EspSegmentInfo, ...]]:
+        view, region_end, kind = self.view, self.region_end, self.kind
+        if self.hash_appended == 0:
+            observe(f"{kind} image has no appended SHA-256")
+
+        cursor = self.start + self.header_size
+        checksum = ESP_IMAGE_CHECKSUM_INITIAL
+        segments = []
+        for index in range(self.segment_count):
+            label = f"{kind} segment {index}"
+            segment_header = _require_region(view, cursor, 8, region_end, f"{label} header")
+            load_addr, data_length = struct.unpack_from("<II", segment_header)
+            cursor += 8
+            if data_length >= ESP_IMAGE_MAX_SEGMENT_BYTES:
+                observe(f"{label} size {data_length} exceeds the structural limit")
+            if data_length % 4:
+                observe(f"{label} size {data_length} is not four-byte aligned")
+            data = _require_region(view, cursor, data_length, region_end, f"{label} data")
+            segments.append(EspSegmentInfo(load_addr, data_length, cursor))
+            checksum = _xor_bytes(checksum, data)
+            cursor += data_length
+
+        checksum_offset = cursor + (15 - cursor % 16)
+        padding = _require_region(
+            view, cursor, checksum_offset - cursor, region_end, f"{kind} image checksum padding"
+        )
+        if any(padding):
+            observe(f"{kind} image has nonzero checksum padding")
+        footer = _require_region(view, checksum_offset, 1, region_end, f"{kind} checksum")
+        if footer[0] != checksum:
+            raise ImageError(
+                "checksum", checksum_offset,
+                f"{kind} image checksum mismatch: expected 0x{checksum:02x}, got 0x{footer[0]:02x}",
+            )
+        end = checksum_offset + 1
+        if self.hash_appended == 1:
+            digest = _require_region(view, end, 32, region_end, f"{kind} appended SHA-256")
+            if digest != hashlib.sha256(view[self.start:end]).digest():
+                raise ImageError(
+                    "hash", end, f"{kind} image appended SHA-256 does not match its bytes"
+                )
+            end += 32
+        elif self.hash_appended not in (None, 0):
+            raise UnsupportedLayout(f"{kind} image SHA-256 flag {self.hash_appended} is malformed")
+        return end, tuple(segments)
+
+
 def validate_esp_image(
     blob: bytes | bytearray | memoryview,
     *,
@@ -252,23 +345,14 @@ def validate_esp_image(
     expected_mode = _plain_int(expected_mode, "expected_mode")
     expected_frequency = _plain_int(expected_frequency, "expected_frequency")
     view = _byte_view(blob, f"{kind} image blob")
-    header = _require_region(view, image_offset, ESP_IMAGE_HEADER_SIZE, region_end, kind)
-    if header[0] != ESP_IMAGE_MAGIC:
-        raise EspSemanticError(
-            f"{kind} image at 0x{image_offset:x} has invalid magic 0x{header[0]:02x}"
-        )
-    segment_count = header[1]
-    if not 1 <= segment_count <= ESP_IMAGE_MAX_SEGMENTS:
-        raise EspSemanticError(
-            f"{kind} image segment count {segment_count} is outside 1..{ESP_IMAGE_MAX_SEGMENTS}"
-        )
-    spi_mode = header[2]
+    reader = EspImageReader(view, image_offset, region_end, kind)
+    spi_mode = reader.spi_mode
     if spi_mode != expected_mode:
         raise EspSemanticError(
             f"{kind} image SPI mode {spi_mode} does not match expected mode {expected_mode}"
         )
-    flash_frequency = header[3] & 0x0F
-    flash_size_code = header[3] >> 4
+    flash_frequency = reader.flash_frequency
+    flash_size_code = reader.flash_size_code
     if flash_frequency != expected_frequency:
         raise EspSemanticError(
             f"{kind} image flash-frequency code 0x{flash_frequency:x} "
@@ -278,89 +362,32 @@ def validate_esp_image(
         raise EspSemanticError(
             f"{kind} image flash-size code {flash_size_code} does not match the board"
         )
-    entry_addr = struct.unpack_from("<I", header, 4)[0]
-    chip_id = struct.unpack_from("<H", header, 12)[0]
+    chip_id = reader.chip_id
     if chip_id != expected_chip_id:
         raise EspSemanticError(
             f"{kind} image chip ID {chip_id} does not match expected {expected_chip_id}"
         )
-    min_revision = struct.unpack_from("<H", header, 15)[0]
-    max_revision = struct.unpack_from("<H", header, 17)[0]
-    hash_appended = header[23]
-    if hash_appended not in (0, 1):
-        raise EspSemanticError(f"{kind} image SHA-256 flag {hash_appended} is malformed")
-    if hash_appended != 1:
-        raise EspSemanticError(
-            f"{kind} image must carry an appended SHA-256 (flag is {hash_appended})"
-        )
+    if reader.hash_appended not in (0, 1):
+        raise EspSemanticError(f"{kind} image SHA-256 flag {reader.hash_appended} is malformed")
 
-    cursor = image_offset + ESP_IMAGE_HEADER_SIZE
-    checksum = ESP_IMAGE_CHECKSUM_INITIAL
-    segments: list[EspSegmentInfo] = []
-    for index in range(segment_count):
-        segment_header = _require_region(
-            view, cursor, 8, region_end, f"{kind} segment {index} header"
-        )
-        load_addr, data_length = struct.unpack_from("<II", segment_header)
-        cursor += 8
-        if data_length >= ESP_IMAGE_MAX_SEGMENT_BYTES:
-            raise EspSemanticError(
-                f"{kind} segment {index} size {data_length} exceeds the structural limit"
-            )
-        if data_length % 4:
-            raise EspSemanticError(
-                f"{kind} segment {index} size {data_length} is not four-byte aligned"
-            )
-        data = _require_region(
-            view, cursor, data_length, region_end, f"{kind} segment {index} data"
-        )
-        segments.append(
-            EspSegmentInfo(
-                load_addr=load_addr,
-                data_length=data_length,
-                data_offset=cursor,
-            )
-        )
-        checksum = _xor_bytes(checksum, data)
-        cursor += data_length
+    def reject(message: str) -> None:
+        if reader.hash_appended == 0:
+            raise EspSemanticError(f"{kind} image must carry an appended SHA-256 (flag is 0)")
+        raise EspSemanticError(message)
 
-    checksum_offset = cursor + (15 - cursor % 16)
-    padding = _require_region(
-        view,
-        cursor,
-        checksum_offset - cursor,
-        region_end,
-        f"{kind} image checksum padding",
-    )
-    if any(padding):
-        raise EspSemanticError(f"{kind} image has nonzero checksum padding")
-    footer = _require_region(view, checksum_offset, 1, region_end, f"{kind} checksum")
-    if footer[0] != checksum:
-        raise EspSemanticError(
-            f"{kind} image checksum mismatch: expected 0x{checksum:02x}, got 0x{footer[0]:02x}"
-        )
-    digest_start = checksum_offset + 1
-    image_end = digest_start
-    if hash_appended:
-        appended_digest = _require_region(
-            view, digest_start, 32, region_end, f"{kind} appended SHA-256"
-        )
-        expected_digest = hashlib.sha256(view[image_offset:digest_start]).digest()
-        if appended_digest.tobytes() != expected_digest:
-            raise EspSemanticError(f"{kind} image appended SHA-256 does not match its bytes")
-        image_end += 32
+    image_end, segments = reader.walk(reject)
 
     return EspImageInfo(
         start=image_offset,
         end=image_end,
-        entry_addr=entry_addr,
+        entry_addr=reader.entry_addr,
         chip_id=chip_id,
         spi_mode=spi_mode,
         flash_size_code=flash_size_code,
         flash_freq_code=flash_frequency,
-        min_revision=min_revision,
-        max_revision=max_revision,
-        segments=tuple(segments),
+        min_revision=reader.min_revision,
+        max_revision=reader.max_revision,
+        segments=segments,
     )
 
 
@@ -993,18 +1020,22 @@ validate_merged_firmware = validate_lxveos_idf602_merged
 
 
 __all__ = [
+    "ESP8266_ROM",
     "ESP_IMAGE_HEADER_SIZE",
     "ESP_IMAGE_MAGIC",
     "ESP_PARTITION_TABLE_OFFSET",
     "ESP_PARTITION_TABLE_SIZE",
     "EspImageInfo",
+    "EspImageReader",
     "EspSegmentInfo",
     "EspSemanticError",
+    "ImageError",
     "MergedImageInfo",
     "POLICY_ID",
     "PartitionEntry",
     "PartitionInfo",
     "SemanticValidationError",
+    "UnsupportedLayout",
     "parse_binary_partition_table",
     "parse_partition_csv",
     "validate_esp_image",

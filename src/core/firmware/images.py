@@ -1,0 +1,257 @@
+"""Offline firmware checks and a read-only folder report."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import PureWindowsPath
+
+from src.core import esp_image_semantics as esp
+from src.core import firmware_file as ff
+from src.core import flash_core, kept_files
+from src.core.firmware.fetch import KeptFile
+from src.core.firmware.outcome import Refused
+from src.core.firmware.plan import BoardRead, Expect
+
+_MIB = 1024 * 1024
+MAX_IMAGE_BYTES = 64 * _MIB
+_KINDS = frozenset({
+    ff.WHOLE, ff.APP, ff.PARTITIONS, ff.ESP8266_IMAGE, ff.INTEL_HEX, ff.UF2,
+    ff.DFUSE, ff.NRF_DFU_PACKAGE, ff.FLIPPER_PACKAGE, ff.ARCHIVE,
+})
+_ESP_LAYOUTS = (ff.APP, "bootloader", ff.WHOLE, ff.ESP8266_IMAGE)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Checked:
+    """What the bytes establish, optionally compared with a particular board read."""
+
+    file: KeptFile
+    expect: Expect
+    kind: str
+    chip: str
+    proved: frozenset[str]
+    notes: tuple[str, ...]
+    board: BoardRead | None
+
+    def __new__(cls, *args, **kwargs):
+        raise TypeError("Only check and against_board make a Checked result.")
+
+    def __setstate__(self, state):
+        raise TypeError("A Checked result cannot be restored without checking the file.")
+
+
+@dataclass(frozen=True, slots=True)
+class _Findings:
+    kind: str
+    chip: str
+    proved: frozenset[str]
+    notes: tuple[str, ...]
+
+
+def _read(path: str) -> tuple[int, str, bytes, bytearray | None]:
+    with open(path, "rb") as source:
+        head = source.read(ff.HEAD)
+        size = len(head)
+        digest = hashlib.sha256(head)
+        data = bytearray(head) if size <= MAX_IMAGE_BYTES else None
+        while piece := source.read(_MIB):
+            size += len(piece)
+            digest.update(piece)
+            if size > MAX_IMAGE_BYTES:
+                data = None
+            elif data is not None:
+                data.extend(piece)
+    return size, digest.hexdigest(), head, data
+
+
+def _walk(view: memoryview, start: int, stop: int, kind: str, notes: list[str]) -> int | None:
+    def note(message: str) -> None:
+        notes.append(f"At 0x{start:x} the {message}.")
+
+    try:
+        reader = esp.EspImageReader(view, start, stop, kind)
+        end, _ = reader.walk(note)
+        return end
+    except esp.UnsupportedLayout as exc:
+        note(str(exc))
+        return None
+
+
+def _merged(view: memoryview, chip: str, notes: list[str]) -> bool:
+    if chip not in ff.CHIP_BY_NUMBER.values():
+        notes.append("The bootloader offset is unknown without a recognized chip.")
+        return False
+    start = int(flash_core._bootloader_offset(chip), 16)
+    table = esp.ESP_PARTITION_TABLE_OFFSET
+    complete = _walk(view, start, table, "bootloader", notes) is not None
+    apps = 0
+    for part in ff.partitions(bytes(view[table:table + esp.ESP_PARTITION_TABLE_SIZE])):
+        if part.type != 0 or part.offset >= len(view):
+            continue
+        stop = part.offset + part.size
+        slot = view[part.offset:stop]
+        if not slot or all(b == 0xFF for b in slot) or not any(slot):
+            continue
+        apps += 1
+        if _walk(view, part.offset, stop, ff.APP, notes) is None:
+            complete = False
+    if not apps:
+        notes.append("No populated app partition was identified.")
+        return False
+    return complete
+
+
+def _structure(view: memoryview, layout: str, chip: str, notes: list[str]) -> bool:
+    if layout == ff.ESP8266_IMAGE or (layout == ff.WHOLE and chip == "esp8266"):
+        end = _walk(view, 0, len(view), esp.ESP8266_ROM, notes)
+        if end is None:
+            return False
+        for at in range(end + 1, len(view)):
+            if view[at] != view[end]:
+                notes.append(f"Bytes after the ESP8266 ROM image at 0x{end:x} were not checked. "
+                             f"The trailing fill changes at 0x{at:x}.")
+                return False
+        return True
+    if layout == ff.WHOLE:
+        return _merged(view, chip, notes)
+    if layout in (ff.APP, "bootloader"):
+        return _walk(view, 0, len(view), layout, notes) is not None
+    notes.append(f"No structure was checked for {layout or 'unknown'} bytes.")
+    return False
+
+
+def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
+             file: KeptFile | None = None) -> _Findings | Refused:
+    try:
+        size, digest, head, data = _read(path)
+    except OSError:
+        return Refused(f"The file {name} could not be read.", "unreadable")
+    if file is not None:
+        if size != file.size:
+            return Refused(f"{name} now has {size} bytes instead of {file.size}.", "changed")
+        if digest != file.sha256:
+            return Refused(f"The SHA-256 of {name} has changed since it was measured.", "changed")
+
+    proved = set()
+    if expect.sha256 is not None:
+        if digest != expect.sha256:
+            return Refused(f"{name} does not match the pinned SHA-256.", "pin")
+        proved.add("pin")
+
+    found = ff.read(head)
+    layout = expect.kind
+    if layout != "raw" and found.kind != ff.UNKNOWN:
+        if (layout in _KINDS and layout != found.kind
+                and (layout, found.kind) != (ff.WHOLE, ff.ESP8266_IMAGE)):
+            return Refused(f"{name} has the wrong file type. Found {found.kind}, "
+                           f"expected {layout}.", "kind")
+        if takes and found.kind not in takes:
+            return Refused(f"The selected tool cannot use {name} ({found.kind}).", "kind")
+        layout = found.kind
+
+    notes = []
+    if data is None:
+        notes.append("The file exceeds the size limit for checking its structure.")
+    else:
+        try:
+            if _structure(memoryview(data), layout, found.chip or expect.chip, notes):
+                proved.add("structure")
+        except esp.ImageError as exc:
+            where = f" at 0x{exc.offset:x}" if exc.rule in ("checksum", "hash") else ""
+            return Refused(f"In {name}{where} the {exc}.", exc.rule)
+    return _Findings(found.kind, found.chip, frozenset(proved), tuple(notes))
+
+
+def _fit(file: KeptFile, mb: int | None, chip: str = "") -> Refused | None:
+    if mb is not None and file.size > mb * _MIB:
+        return Refused(f"{file.name} has {file.size} bytes and exceeds the {mb} MB flash size.",
+                       "flash", chip=chip)
+    return None
+
+
+def check(file: KeptFile, expect: Expect, *, takes: frozenset[str]) -> Checked | Refused:
+    """Recheck the measured copy, its optional pin and the image layout."""
+    if refusal := _fit(file, expect.fits_mb):
+        return refusal
+    result = _inspect(file.path, file.name, expect, takes, file)
+    if isinstance(result, Refused):
+        return result
+    made = object.__new__(Checked)
+    for field, value in (("file", file), ("expect", expect), ("kind", result.kind),
+                         ("chip", result.chip), ("proved", result.proved),
+                         ("notes", result.notes), ("board", None)):
+        object.__setattr__(made, field, value)
+    return made
+
+
+def against_board(checked: Checked, board: BoardRead, *,
+                  declared_mb: int | None = None) -> Checked | Refused:
+    """Compare all known chips and capacities without treating header settings as board data."""
+    file = checked.file
+    expected = checked.expect.chip
+    if checked.chip and board.chip and checked.chip != board.chip:
+        return Refused(f"{file.name} is for {checked.chip}. The board reports {board.chip}.",
+                       "chip", chip=board.chip)
+    known = checked.chip or board.chip
+    if expected and known and expected != known:
+        source = file.name if checked.chip else "The board"
+        return Refused(f"The plan for {file.name} requires {expected}. {source} reports {known}.",
+                       "chip", chip=board.chip)
+    for mb in (board.flash_mb, declared_mb):
+        if refusal := _fit(file, mb, board.chip):
+            return refusal
+    made = object.__new__(Checked)
+    for field in ("file", "expect", "kind", "chip", "proved", "notes"):
+        object.__setattr__(made, field, getattr(checked, field))
+    object.__setattr__(made, "board", board)
+    return made
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check ESP images in a local folder.")
+    parser.add_argument("folder")
+    parser.add_argument("--kind", choices=_ESP_LAYOUTS, default="")
+    parser.add_argument("--chip", default="")
+    args = parser.parse_args(argv)
+    folder = PureWindowsPath(args.folder)
+    if folder.drive.startswith("\\\\") or any(kept_files.is_device_name(p) for p in folder.parts):
+        parser.error("Choose a local folder.")
+    try:
+        with os.scandir(args.folder) as entries:
+            files = sorted(entries, key=lambda entry: entry.name)
+    except OSError as exc:
+        print(f"Cannot inspect {args.folder}: {exc}.", file=sys.stderr)
+        return 2
+
+    expect = Expect(args.kind, args.chip)
+    checked = unknown = refused = 0
+    incomplete = False
+    for entry in files:
+        if kept_files.is_device_name(entry.name):
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+        except OSError as exc:
+            print(f"Cannot inspect {entry.name}: {exc}.", file=sys.stderr)
+            incomplete = True
+            continue
+        result = _inspect(entry.path, entry.name, expect, frozenset())
+        if isinstance(result, Refused):
+            print(f"{result.why}: {result.reason}")
+            refused += 1
+            if result.why == "unreadable":
+                incomplete = True
+        elif "structure" in result.proved:
+            checked += 1
+        else:
+            unknown += 1
+    print(f"{checked} checked, {unknown} unknown, {refused} refused.")
+    return 2 if incomplete else int(refused > 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
