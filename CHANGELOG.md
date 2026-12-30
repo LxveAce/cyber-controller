@@ -4,6 +4,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- Pi image downloads now reject incomplete files, check published hashes and keep checked images for reuse.
+- Firmware lists now mark M5Gotchi, MinigotchiV3 and Pwnagotchi `lab-only`, because they send deauthentication frames without asking for a target. Nothing is blocked.
 - Evidence now shows drone detector board reports alongside Dragon reports. Surveys include Drone by default. For drives, enable Drone in Notifications.
 - A drive no longer loses its rows when one sighting, such as a network with an unreadable name, cannot be saved. That sighting is counted as missing.
 - One aircraft or mesh node that cannot be written no longer stops a whole drive from being saved; it is left out, counted, and the drive says some rows are missing.
