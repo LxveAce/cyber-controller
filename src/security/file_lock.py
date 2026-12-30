@@ -98,16 +98,19 @@ def read_when_free(path: Path) -> bytes:
     return _when_free(path.read_bytes)
 
 
-def is_in_use(path: Path, refusal: OSError) -> bool:
+def is_in_use(path: Path, refusal: OSError, *, writing: bool = False) -> bool:
     """Whether another program's hold on *path*, and not a permission, gave the *refusal* to read
-    it. A hold that ended since counts too: what the file holds is then still unread."""
+    it, or with *writing* to open it for both. A hold that ended since counts too: what the file
+    holds is then still unread."""
     if sys.platform != "win32" or not _refused_for_a_moment(refusal):
         return False
     import _winapi
     share_all = 0x7
+    # A file that may be read but not written opens for reading, and would pass for a held one.
+    access = _winapi.GENERIC_READ | (_winapi.GENERIC_WRITE if writing else 0)
     try:
         # Only this call keeps the Windows number that tells a hold from a permission.
-        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, share_all, 0,
+        handle = _winapi.CreateFile(str(path), access, share_all, 0,
                                     _winapi.OPEN_EXISTING, 0, 0)
     except OSError as exc:
         return exc.winerror in (32, 33)
@@ -162,7 +165,7 @@ def _take(lock_path: Path, *, wait: bool = False):
     try:
         fh = _open_locked(lock_path, wait=wait)
     except OSError as exc:
-        if exc.filename is not None and not is_in_use(lock_path, exc):
+        if exc.filename is not None and not is_in_use(lock_path, exc, writing=True):
             # The folder's own permissions may be what refused. A lock file that is only in use
             # is left alone, as its holder may be writing.
             secure_dir(folder)

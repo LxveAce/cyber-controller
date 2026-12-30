@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import subprocess
 import sys
 
 import pytest
@@ -142,6 +143,31 @@ def test_a_lock_file_another_program_has_open_does_not_get_its_folder_secured(
     finally:
         _winapi.CloseHandle(other)
     assert folders == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(tmp_path, request, lock):
+    from src.security import win_acl
+
+    folder = tmp_path / "private"
+    folder.mkdir()
+    lock_path = folder / "gate.lock"
+    lock_path.touch()
+    icacls = win_acl._icacls_program()
+    request.addfinalizer(lambda: subprocess.run(
+        [icacls, str(folder), "/reset", "/T"], check=True, capture_output=True))
+    subprocess.run([icacls, str(folder), "/inheritance:r", "/grant:r",
+                    f"*{win_acl._current_user_sid()}:(OI)(CI)RX"], check=True, capture_output=True)
+    assert lock_path.read_bytes() == b""
+    with pytest.raises(PermissionError):
+        lock_path.open("a+b")
+
+    if lock is advisory_lock:
+        with lock(lock_path) as held:
+            assert held is False
+    with lock(lock_path) as held:
+        assert held is not False
 
 
 def test_a_lock_that_could_not_secure_its_folder_is_given_back(lock_path, monkeypatch):
