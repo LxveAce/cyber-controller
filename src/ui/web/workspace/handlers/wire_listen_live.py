@@ -170,9 +170,10 @@ def receiver_start(services):
                 abort(503, description="The app is closing.")
             try:
                 if decoder:
-                    run = reader.start(mode, receiver, {"frequency_hz": hz}).id
+                    run = reader.start(mode, receiver, {"frequency_hz": hz},
+                                       stopped=call.stopped).id
                 else:
-                    run = reader.start(receiver, hz, mode, squelch, gain)
+                    run = reader.start(receiver, hz, mode, squelch, gain, stopped=call.stopped)
             except (ValueError, RuntimeError) as error:
                 abort(409, description=redact(str(error), Known()).text)
         if decoder:

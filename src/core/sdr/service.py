@@ -30,7 +30,7 @@ class SdrService:
         self._lock = threading.Lock()
         self._closed = False
 
-    def start(self, decoder: str, receiver_id: str, options: dict) -> DecoderJob:
+    def start(self, decoder: str, receiver_id: str, options: dict, *, stopped=None) -> DecoderJob:
         spec = DECODERS.get(identifier(decoder))
         if spec is None:
             raise ValueError("Unknown decoder.")
@@ -57,7 +57,7 @@ class SdrService:
         with self._lock:
             if self._closed:
                 raise RuntimeError("Decoder service is closed.")
-            claim = self._owner.claim(receiver.id, job.id)
+            claim = self._owner.claim(receiver.id, job.id, stopped=stopped, what="sensor decoder")
             try:
                 self._store.create(job)
             except BaseException:

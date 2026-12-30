@@ -356,7 +356,7 @@ class ListenService:
         self._ended = files.LiveRing(4)
         self._closed = False
 
-    def start(self, receiver_id, freq_hz, mode, squelch, gain) -> str:
+    def start(self, receiver_id, freq_hz, mode, squelch, gain, *, stopped=None) -> str:
         _RTL_ID(receiver_id)
         codec.integer(freq_hz, 1, 2_000_000_000)
         codec.choice("am", "fm", "nfm", "wfm")(mode)
@@ -367,7 +367,7 @@ class ListenService:
         with self._lock:
             if self._closed:
                 raise ValueError("Listening is closed.")
-            claim = self._owner.claim(receiver_id, job)
+            claim = self._owner.claim(receiver_id, job, stopped=stopped, what="listening session")
             try:
                 program = programs.find("rtl_fm")
                 if not program:

@@ -1,17 +1,36 @@
 """A receiver, a listener or a recording asked for before STOP ALL does not begin after it."""
 
+import struct
+import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from queue import Queue
 from threading import Event
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
+from src.core.sdr import calibration, runner
 from src.core.sdr import owner as receivers
-from tests.test_sdr_api import STICK
+from src.ui.web import sdr_listen_api
+from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
+from tests.workspace import test_wire_listen_live as listening
+
+TONE = struct.pack("<hh", 900, 1100) * 240
+LISTEN = "/api/sdr/listen"
+#: What a person calls each start of the older radio pages, its request, and the program it runs.
+STARTS = {
+    "sensor decoder": ("/api/sdr/jobs", dict(decoder="rtl_433", receiver_id=STICK.id), "rtl_433"),
+    "listening session": (LISTEN, dict(receiver_id=STICK.id, freq_hz=100_000_000, mode="wfm",
+                                       acknowledged=True), "rtl_fm"),
+}
 
 
 def sentence(what):
-    return f"STOP ALL was pressed before this {what} could start. It was not started and sent nothing."
+    return (f"STOP ALL was pressed before this {what} could start. "
+            "It was not started and sent nothing.")
 
 
 def press(ctx):
@@ -78,3 +97,112 @@ def test_a_press_never_waits_for_a_claim_and_one_of_them_sees_the_other(desk, le
                 claim.result(WAIT)
             settle(ctx)
             assert not owner.leases()
+
+
+@pytest.fixture
+def web(radio, monkeypatch, tmp_path):  # noqa: F811
+    """The routes of the older radio pages. STOP ALL lands in a request hook, once the address
+    was matched and before the view runs, when *land* says so."""
+    client, ctx, owner, store = radio
+    app = client.application
+    sdr_listen_api.register(app, ctx)
+    ran, landing = Queue(), []
+    rig = SimpleNamespace(client=client, ctx=ctx, owner=owner, ran=ran, files=tmp_path,
+                          land=lambda: landing.append(lambda: press(ctx)))
+
+    @app.before_request
+    def stop_all_lands():
+        if landing:
+            landing.pop()()
+
+    def run(argv, *, should_cancel, on_bytes, on_line):
+        if argv[0] == "rtl_fm":
+            rig.feed = on_bytes
+            on_bytes(TONE)
+            ran.put(argv[0])
+            next(iter(owner._claims[STICK.id])).cancel.wait()
+        else:
+            ran.put(argv[0])
+        return runner.EndInfo(0, True, False, "", 0)
+
+    def idle():
+        assert ran.empty() and not owner.leases() and not store.create.called
+        assert not ctx.service("listen").running() and not ctx.service("sdr").jobs()
+        assert not client.get("/api/sdr/state").json["operations"]
+        assert set(threading.enumerate()) <= before
+        assert not [path for path in tmp_path.rglob("*") if path.is_file()]
+        return True
+
+    rig.idle = idle
+    ctx.work_dispatch.side_effect = lambda *work: ran.put("rtl_433")
+    monkeypatch.setattr(runner, "run_program", run)
+    monkeypatch.setattr(calibration, "select_receiver", lambda key: STICK)
+    before = set(threading.enumerate())
+    try:
+        yield rig
+    finally:
+        ctx.close_all()
+
+
+@pytest.mark.parametrize("what", STARTS)
+def test_a_radio_page_start_is_refused_after_stop_all_and_goes_when_sent_again(web, what):
+    path, body, program = STARTS[what]
+    web.land()
+    late = web.client.post(path, json=body)
+    says = {"message": sentence(what)} | ({} if path == LISTEN else {"error": "stopped"})
+    assert (late.status_code, late.json) == (409, says) and web.idle()
+    web.ctx.audit.assert_not_called()
+
+    again = web.client.post(path, json=body)
+    assert again.status_code in (200, 202), again.json
+    assert web.ran.get(timeout=WAIT) == program
+
+
+@pytest.mark.parametrize("what", ["sensor decoder", "listening session"])
+def test_a_stop_on_a_radio_page_answers_after_stop_all(web, what):
+    path, body, _ = STARTS[what]
+    job = web.client.post(path, json=body).json["id"]
+    web.ran.get(timeout=WAIT)
+    web.land()
+    stopped = web.client.post(f"{path}/{job}/stop")
+    assert stopped.status_code == 200
+    if path == LISTEN:
+        assert stopped.json == {"ok": True, "file": None}
+    else:
+        assert stopped.json["state"] == "stopping"
+
+
+@contextmanager
+def overtaken(field):
+    """STOP ALL is pressed right after the place of each request is taken."""
+    admit = field.admit
+
+    def then_press():
+        place = admit()
+        press(field)
+        return place
+
+    with patch.object(field, "admit", then_press):
+        yield
+
+
+def confirmed(send, command, request):
+    review = send(command, request)
+    assert review.status_code == 428, review.json
+    return send(command, request, review.json["decision"])
+
+
+@pytest.mark.parametrize("mode,hz,what", [("wfm", 99_500_000, "listening session"),
+                                          ("rtl_433", 433_920_000, "sensor decoder")])
+def test_listen_refuses_a_start_after_stop_all(tmp_path, mode, hz, what):
+    with listening.desktop() as desk, listening.receivers(desk, tmp_path) as ready:
+        receiver, = desk.send("listen.discover").json["result"]["receivers"]
+        request = dict(receiver=receiver["key"], mode=mode, freq_hz=hz
+                       ) | listening.acknowledged(hz, mode)
+        with overtaken(desk.field):
+            late = confirmed(desk.send, "listen.start", request)
+        assert (late.status_code, late.json.get("error")) == (409, sentence(what))
+        assert not ready.is_set() and not desk.owner.leases()
+        assert not desk.audio.running() and not desk.decoder.jobs()
+        assert confirmed(desk.send, "listen.start", request).status_code == 200
+        assert ready.wait(WAIT)

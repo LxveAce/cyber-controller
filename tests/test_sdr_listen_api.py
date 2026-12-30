@@ -32,6 +32,7 @@ def panel():
     service = Mock()
     service.start.return_value = "job"
     ctx = SimpleNamespace(
+        admit=lambda: service.stopped,
         requires_auth=guard("X-Signed-In", 401), requires_csrf=guard("X-CSRF-Token", 403),
         service={"listen": service}.get, local_only=True, behind_proxy=False,
         load_settings=dict, starting=lambda: nullcontext(True),
@@ -58,7 +59,8 @@ def test_start_checks_access_notice_and_receiver(panel):
 def test_listen_tune_read_and_record(panel):
     client, service, _ = panel
     assert client.post(LISTEN, json=START).json["id"] == "job"
-    service.start.assert_called_once_with("rtlsdr:index0", 118000000, "am", 0, "auto")
+    service.start.assert_called_once_with("rtlsdr:index0", 118000000, "am", 0, "auto",
+                                          stopped=service.stopped)
     url = LISTEN + "/job"
     service.tune.return_value = TuneResult("tuned", 118025000, None, "")
     tune = {"freq_hz": 118025000, "squelch": 3, "acknowledged": True}

@@ -9,6 +9,7 @@ from src.core.field import codec, files
 from src.core.sdr import bands, discovery, recordings
 
 from . import gate_api
+from .field_wiring import admitted_on_arrival, not_admitted
 
 _LOW, _HIGH = 24_000_000, 1_766_000_000
 _STEPS = (0, 5000, 8333, 12500, 25000, 100000, 200000, 1000000)
@@ -133,11 +134,13 @@ def register(app, ctx):
         return dict(available=ctx.service("listen") is not None, country=country,
                     presets=presets, label_ranges=bands.label_ranges(country), defaults=defaults)
 
+    admitted_on_arrival(app, "sdr_listen_start", "stopped", lambda: ctx.admit())
+
     @app.route("/api/sdr/listen", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_errors
-    def sdr_listen_start():
+    def sdr_listen_start(*, stopped=not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A receiver opens")
         data = _body("receiver_id", "freq_hz", "mode", "squelch", "gain", "acknowledged")
         receiver = _RTL_ID(data.get("receiver_id"))
@@ -154,7 +157,8 @@ def register(app, ctx):
         with ctx.starting() as open_for_work:
             if not open_for_work:
                 return {"message": "The app is closing."}, 503
-            job = listener().start(receiver, hz, mode, 0 if mode == "wfm" else squelch, gain)
+            job = listener().start(receiver, hz, mode, 0 if mode == "wfm" else squelch, gain,
+                                   stopped=stopped)
         return dict(id=job, ppm=ppm if type(ppm) is int and -200 <= ppm <= 200 else 0)
 
     @app.route("/api/sdr/listen/<id>/tune", methods=["POST"])

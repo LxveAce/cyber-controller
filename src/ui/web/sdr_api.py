@@ -13,9 +13,10 @@ from src.core import tool_process
 from src.core.field import codec
 from src.core.sdr import bands, calibration, discovery, programs, spectrum
 from src.core.sdr.decoders import DECODERS
-from src.core.sdr.owner import Busy
+from src.core.sdr.owner import Busy, Overtaken
 
 from . import gate_api
+from .field_wiring import admitted_on_arrival, not_admitted
 
 
 def _refusals(view):
@@ -24,6 +25,8 @@ def _refusals(view):
     def wrapped(*args, **kwargs):
         try:
             return view(*args, **kwargs)
+        except Overtaken as exc:
+            return {"error": "stopped", "message": str(exc)}, 409
         except Busy as exc:
             return {"error": "busy", "message": str(exc)}, 409
         except KeyError:
@@ -287,11 +290,13 @@ def register(app, ctx):
     def sdr_decoders():
         return _page([{"name": key, "options": spec.options} for key, spec in DECODERS.items()])
 
+    admitted_on_arrival(app, "sdr_start", "stopped", lambda: ctx.admit())
+
     @app.route("/api/sdr/jobs", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_refusals
-    def sdr_start():
+    def sdr_start(*, stopped=not_admitted):
         asked_here()
         data = _body("decoder", "receiver_id", "options")
         decoder = codec.identifier(data.get("decoder"))
@@ -299,7 +304,7 @@ def register(app, ctx):
         with ctx.starting() as ready:
             if not ready:
                 raise RuntimeError("The app is closing.")
-            job = service().start(decoder, receiver, data.get("options", {}))
+            job = service().start(decoder, receiver, data.get("options", {}), stopped=stopped)
         ctx.audit("sdr_start")
         return job.to_json(), 202
 

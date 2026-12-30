@@ -9,7 +9,7 @@ from dataclasses import replace
 from io import StringIO
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -52,7 +52,7 @@ def desktop():
         audio.status.return_value = status
         audio.pcm.side_effect = lambda job, cursor, size: (bytes(960), cursor + 960, 0.5, True)
 
-        def open_audio(receiver, *args):
+        def open_audio(receiver, *args, stopped):
             audio.claim = owner.claim(receiver, "playing")
             status.update(released=False)
             return audio.claim.job_id
@@ -91,7 +91,7 @@ def desktop():
         job = DecoderJob(id="decoding", receiver_id=RTL.id, decoder="rtl_433", options={
             "frequency_hz": 433920000}, state="running", started_at=100, ended_at=None,
             end_words="", records=1, dropped=0, program="rtl_433")
-        def start_decoder(*args):
+        def start_decoder(*args, stopped):
             decoder.claim = owner.claim(RTL.id, job.id)
             decoder.jobs.return_value = [job]
             return job
@@ -184,7 +184,7 @@ def test_live_audio_uses_local_consent_and_review_then_tunes_and_stops():
         assert desk.send("listen.discover", documentId="gone").status_code == 409
         desk.inventory.assert_not_called()
         run = start(desk)
-        desk.audio.start.assert_called_once_with(RTL.id, 99500000, "wfm", 0, "auto")
+        desk.audio.start.assert_called_once_with(RTL.id, 99500000, "wfm", 0, "auto", stopped=ANY)
         tune = {"runId": run, "freq_hz": 99600000} | acknowledged(99600000, "wfm")
         decision = desk.send("listen.retune", tune).json["decision"]
         other = tune | {"freq_hz": 99700000, "acknowledgedHz": 99700000}
@@ -241,7 +241,8 @@ def test_reopen_finds_the_live_listener_without_restarting_audio():
 def test_decoder_has_bounded_redacted_rows_and_stops():
     with desktop() as desk:
         run = start(desk, "rtl_433", 433920000)
-        desk.decoder.start.assert_called_once_with("rtl_433", RTL.id, {"frequency_hz": 433920000})
+        desk.decoder.start.assert_called_once_with(
+            "rtl_433", RTL.id, {"frequency_hz": 433920000}, stopped=ANY)
         target = dict(runId=run, decoder=True)
         reply = desk.send("listen.follow", target)
         assert reply.status_code == 200 and b"private-" not in reply.data
