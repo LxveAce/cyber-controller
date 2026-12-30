@@ -2,22 +2,23 @@
 body still runs, and a caller that must not change a file without it can tell."""
 from __future__ import annotations
 
+import errno
 import importlib
 import os
 import subprocess
 import sys
+import warnings
 
 import pytest
 
-from src.security import file_lock
+from src.security import file_lock, win_acl
 from src.security.file_lock import advisory_lock, hold, release, required_lock
+from tests.support import win_rights
 
 
 @pytest.fixture
 def lock_path(tmp_path, monkeypatch):
     # Making the folder owner-only starts a program each time.
-    from src.security import win_acl
-
     monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
     return tmp_path / "audit-trail.jsonl.lock"
 
@@ -145,11 +146,9 @@ def test_a_lock_file_another_program_has_open_does_not_get_its_folder_secured(
     assert folders == []
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
-@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
-def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(tmp_path, request, lock):
-    from src.security import win_acl
-
+@pytest.fixture
+def only_to_be_read(tmp_path, request):
+    """A lock file whose folder gives this account the right to read and no other."""
     folder = tmp_path / "private"
     folder.mkdir()
     lock_path = folder / "gate.lock"
@@ -160,14 +159,69 @@ def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(tmp_path, re
     subprocess.run([icacls, str(folder), "/inheritance:r", "/grant:r",
                     f"*{win_acl._current_user_sid()}:(OI)(CI)RX"], check=True, capture_output=True)
     assert lock_path.read_bytes() == b""
-    with pytest.raises(PermissionError):
-        lock_path.open("a+b")
+    return lock_path
 
+
+def is_taken_at_the_second_try(lock, lock_path):
     if lock is advisory_lock:
         with lock(lock_path) as held:
             assert held is False
-    with lock(lock_path) as held:
+    with lock(lock_path) as held:   # a required lock makes its second try itself
         assert held is not False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(
+        tmp_path, only_to_be_read, lock):
+    def rules():
+        return win_rights.access_list(only_to_be_read, tmp_path / "rules.txt")
+
+    restore_was_on = win_rights.privilege_is_on(win_rights.RESTORE)
+    with win_rights.privilege(win_rights.RESTORE, on=False):
+        try:
+            only_to_be_read.open("a+b").close()
+        except PermissionError:
+            is_taken_at_the_second_try(lock, only_to_be_read)
+        else:
+            # Some administrator accounts are let in all the same. The lock is then theirs at
+            # once, and the folder is still to be repaired.
+            warnings.warn(f"the lock file opened for writing, {restore_was_on=}: {rules()}",
+                          stacklevel=1)
+            with lock(only_to_be_read) as held:
+                assert held is not False
+    assert win_rights.allowed(rules()) == {win_acl._current_user_sid(), "S-1-5-18"}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows tells a hold from a permission")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_a_refusal_to_write_gets_the_folder_repaired_whatever_the_account(
+        only_to_be_read, monkeypatch, lock):
+    """No folder permission keeps every account out, so Windows' refusal is played here."""
+    import _winapi
+
+    repaired = []
+    create_file, secure_dir = _winapi.CreateFile, file_lock.secure_dir
+
+    def opened(path, mode):
+        if not repaired:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return open(path, mode)
+
+    def created(path, access, *rest):
+        if not repaired and access & _winapi.GENERIC_WRITE:
+            raise OSError(errno.EACCES, "Access is denied", path, 5)
+        return create_file(path, access, *rest)
+
+    def secured(folder):
+        assert secure_dir(folder).applied
+        repaired.append(folder)
+
+    monkeypatch.setattr(file_lock, "open", opened, raising=False)
+    monkeypatch.setattr(_winapi, "CreateFile", created)
+    monkeypatch.setattr(file_lock, "secure_dir", secured)
+    is_taken_at_the_second_try(lock, only_to_be_read)
+    assert set(repaired) == {only_to_be_read.parent}
 
 
 def test_a_lock_that_could_not_secure_its_folder_is_given_back(lock_path, monkeypatch):
