@@ -209,8 +209,9 @@ function flashPage(fetch) {
   const p = page(fetch);
   for (const file of ["base", "flash"]) {
     const html = read("templates/" + file + ".html");
-    p.run(html.slice(html.lastIndexOf('<script nonce="{{ csp_nonce }}">') +
-      '<script nonce="{{ csp_nonce }}">'.length, html.lastIndexOf("</script>")));
+    const open = '<script nonce="{{ csp_nonce }}">';
+    const from = html.lastIndexOf(open) + open.length;
+    p.run(html.slice(from, html.indexOf("</script>", from)));
   }
   p.get("port-select").value = "USB";
   p.get("profile-select").value = "board";
