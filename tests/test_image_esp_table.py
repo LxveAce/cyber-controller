@@ -3,8 +3,9 @@ import pytest
 from src.core import firmware_file as ff
 from src.core.firmware import images
 from src.core.firmware.outcome import Refused
-from src.core.firmware.plan import Expect
+from src.core.firmware.plan import BoardRead, Expect
 from tests.esp_image_vectors import MIB, VectorPartition, binary_partition_table, esp_image_bytes
+from tests.test_image_esp import stage as stage
 
 BOOT = esp_image_bytes(
     kind="bootloader", chip_id=0, flash_size_code=2,
@@ -64,3 +65,58 @@ def test_app_at_relocated_table_is_still_checked(tmp_path):
     result = inspect(tmp_path, data)
     assert isinstance(result, Refused) and result.why == "hash"
     assert "app" in result.reason
+
+
+def s2_app_with_bootloader(chip_id):
+    data = bytearray(merged(0x9000))
+    boot = esp_image_bytes(
+        kind="bootloader", chip_id=chip_id, flash_size_code=2, first_load_addr=0x3FC80000,
+        extra_segments=((0x40080400, bytes(0x7400)),),
+    )
+    data[0x1000:0x1000 + len(boot)] = boot
+    data[-len(APP):] = esp_image_bytes(kind="app", chip_id=2, flash_size_code=2)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("number,chip,board,reason", [
+    (2, "esp32s2", "esp32", "merged.bin is for esp32s2. The board reports esp32."),
+    (2, "esp32s2", "esp32s2",
+     "The plan for merged.bin requires esp32. merged.bin reports esp32s2."),
+    (0, "esp32", "esp32s3", "merged.bin is for esp32. The board reports esp32s3."),
+    (9, "esp32s3", "esp32", "merged.bin is for esp32s3. The board reports esp32."),
+], ids=["wrong-board", "wrong-plan", "matching-plan", "different-boot-offset"])
+def test_relocated_table_checks_board_and_plan(stage, number, chip, board, reason):
+    file = stage(s2_app_with_bootloader(number), "merged.bin")
+    result = images.check(file, Expect(ff.WHOLE, "esp32"), takes=frozenset())
+    assert isinstance(result, images.Checked)
+    assert result.chip == chip
+    assert result.proved == {"structure"} and result.notes == ()
+    failure = images.against_board(result, BoardRead(board))
+    assert isinstance(failure, Refused) and failure.why == "chip"
+    assert failure.reason == reason
+
+
+def test_unknown_bootloader_chip_withholds_structure(tmp_path):
+    result = inspect(tmp_path, s2_app_with_bootloader(0x7FFF))
+    assert not isinstance(result, Refused)
+    assert result.chip == "" and not result.proved
+    assert result.notes == (
+        "At 0x1000 the bootloader names chip number 32767, which this app does not know.",
+    )
+
+
+@pytest.mark.parametrize("table_at", range(0x9000, 0x10001, 0x1000), ids=hex)
+def test_bootloader_chip_at_each_relocated_table(tmp_path, table_at):
+    result = inspect(tmp_path, merged(table_at, 0x20000))
+    assert not isinstance(result, Refused)
+    assert result.chip == "esp32"
+    assert result.proved == {"structure"} and result.notes == ()
+
+
+def test_unreadable_bootloader_stops_table_search(tmp_path):
+    data = bytearray(merged(0x9000))
+    data[0x1001] = 17
+    result = inspect(tmp_path, data)
+    assert not isinstance(result, Refused)
+    assert result.chip == "" and not result.proved
+    assert result.notes == ("At 0x1000 the bootloader image segment count 17 is outside 1..16.",)
