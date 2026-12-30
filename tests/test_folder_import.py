@@ -169,9 +169,9 @@ def test_a_refusal_reads_the_same_after_a_restart(tmp_path):
     try:
         first, second = importer.folders()
         assert (first.state, second.state) == ("refused", "refused")
-        assert first.say == "The alerts check is not ready." + IN_FOLDER
+        assert first.say == "The boards check is not ready." + IN_FOLDER
         assert second.say == ("The parts check found a difference in part 1, line 2."
-                              " There are 3 more." + IN_FOLDER)
+                              " There is 1 more." + IN_FOLDER)
         assert keep.receipt(importer.survey, lost.name).notes == (keep.PartNote("short", 1),)
         assert importer.survey.sessions() == []
     finally:

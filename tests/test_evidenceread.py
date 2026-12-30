@@ -13,25 +13,33 @@ import pytest
 from src.core.alerts import evidence_log
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
+from src.core.drive.checks import alerts as alert_check
+from src.core.drive.checks import evidence as evidence_check
+from src.core.drive.checks import homes
 from src.core.drive.front import Front, Home
 from src.core.drive.recorder import DriveRecorder, drive_evidence, latest_alerts
 from src.core.drive.store import SessionStore
+from src.core.field import streams
 from src.core.field.alert import Alert
 from src.core.field.drive import DriveSession
 from src.core.field.hub import FieldHub
 from src.core.field.lines import Line
-from src.core.field.streams import EVIDENCE
+from src.core.field.streams import ALERTS, EVIDENCE
 from tests import drive_folders as drives
+from tests.test_check_homes import paired
 from tests.test_drive_front import both, move, protection, store
 from tests.test_drive_recorder import sighting
+from tests.test_folder_checks import importer
+from tests.test_folder_import import wigle
 from tests.workspace.test_dispatch import INVOKE
 from tests.workspace.test_wire_drive_live import opened
 from tests.workspace.test_wire_evidence import event, read
 
-__all__ = ["both", "protection", "store"]
+__all__ = ["both", "importer", "protection", "store"]
 
 SETTINGS = {"alerts": {"watch": ["test"]}}
 FILE = "evidence.jsonl"
+LATEST = streams._LATEST_ALERTS
 
 
 def alert(session, number=0, **values):
@@ -243,6 +251,82 @@ def test_a_refused_last_revision_holds_no_drive_back(tmp_path, both):
     assert latest_alerts(both, path.name) == latest
     assert isinstance(move(both, path.name), DriveSession)
     assert latest_alerts(both, path.name) == latest
+
+
+CLEAN = (drives.clean_full, drives.damaged_middle, drives.refused_row, drives.torn_partial,
+         drives.crash_after_journal, drives.journal_conflict, wigle)
+
+
+@pytest.mark.parametrize("make", CLEAN)
+def test_an_equal_copy_passes(tmp_path, importer, make):
+    path = make(tmp_path)
+    if make is not wigle:
+        (path / FILE).write_bytes(b"".join(spoiled(path.name)))
+    pair = paired(importer, path)
+    assert evidence_check.check(pair).differences == ()
+    assert alert_check.check(pair).differences == ()
+
+
+def test_an_unprotected_copy_of_a_drive_without_evidence_passes(tmp_path, importer):
+    pair = paired(importer, drives.clean_full(tmp_path))
+    survey = pair.staged.store
+    survey.opened = replace(survey.opened, private=False)
+    assert evidence_check.check(pair).differences == ()
+
+
+def test_a_file_with_a_second_name_keeps_its_drive_in_the_folder(tmp_path, importer):
+    path = drives.clean_full(tmp_path)
+    (path / FILE).write_bytes(row(path.name))
+    os.link(path / FILE, tmp_path / "second.jsonl")
+    found, = evidence_check.check(paired(importer, path)).differences
+    assert (found.check, found.file, found.line) == ("evidence", FILE, None)
+
+
+def test_the_alert_check_sees_the_table_alone_change(tmp_path, importer):
+    path, _ = revised(tmp_path)
+    pair = paired(importer, path)
+    assert alert_check.check(pair).differences == ()
+    with pair.staged.store._write() as connection:
+        changed = connection.execute(
+            "DELETE FROM state WHERE stream = (SELECT n FROM stream WHERE name = ?) AND pos = 1",
+            (LATEST.name,)).rowcount
+    assert changed == 1
+    folder, copy = homes(pair)
+    assert latest_alerts(folder, path.name) == latest_alerts(copy, path.name)
+    found, = alert_check.check(pair).differences
+    assert (found.check, found.file, found.expected, found.found) == (
+        "alerts", "alerts.jsonl", None, None)
+
+
+def test_the_alert_check_sees_a_revision_more(tmp_path, importer):
+    path, latest = revised(tmp_path)
+    pair = paired(importer, path)
+    pair.staged.store.append(path.name, ALERTS, [replace(latest[0], count=4)])
+    assert [found.file for found in alert_check.check(pair).differences] == ["alerts.jsonl"]
+
+
+@pytest.mark.parametrize("fault, at", [("more", 11), ("other", 1), ("ended", 10)])
+def test_the_evidence_check_names_the_line(tmp_path, importer, monkeypatch, fault, at):
+    path = drives.clean_full(tmp_path)
+    (path / FILE).write_bytes(b"".join(spoiled(path.name)))
+    pair = paired(importer, path)
+    survey = pair.staged.store
+    if fault == "more":
+        survey.append(path.name, EVIDENCE, [alert(path.name).to_json()])
+    else:
+        ask = survey.lines
+
+        def altered(id, source, **kwargs):
+            for line in ask(id, source, **kwargs):
+                if source is EVIDENCE and line.ord == at:
+                    line = (replace(line, ended=True) if fault == "ended" else
+                            replace(line, text=line.text.replace("Camera", "camera")))
+                yield line
+
+        monkeypatch.setattr(survey, "lines", altered)
+    found, = evidence_check.check(pair).differences
+    assert (found.check, found.file, found.line, found.expected, found.found) == (
+        "evidence", FILE, at, None, None)
 
 
 @pytest.mark.parametrize("home", Home)

@@ -56,7 +56,7 @@ def test_projected_part_selector(tmp_path):
         old.part_of(folder, manifest=replace(manifest, id="20261201-000000"))
 
 
-PENDING = ("alerts", "evidence", "boards")
+PENDING = ("boards",)
 CRASHES = (drives.crash_after_part_file, drives.crash_after_snapshots, drives.crash_after_journal,
            drives.crash_after_appends, drives.crash_after_manifest)
 
@@ -877,6 +877,7 @@ def test_copied_snapshot_is_not_used_to_project_parts(tmp_path, importer, monkey
 
 
 def test_raw_damage_cannot_swap_with_text(tmp_path, importer, monkeypatch):
+    quiet(monkeypatch)
     path = drives.clean_full(tmp_path)
     (path / "evidence.jsonl").write_bytes(b'{}\na\n')
     staged = stage(importer, path)
