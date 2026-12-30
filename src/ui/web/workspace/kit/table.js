@@ -88,8 +88,11 @@
     const box = add(host, "div", null, "cc-table");
     box.dataset.path = path;
     const line = add(box, "div", null, "ct-line");
-    const csv = add(line, "button");
-    csv.type = "button";
+    const pick = add(line, "button", "Pick rows"), copy = add(line, "button"), csv = add(line, "button");
+    pick.type = copy.type = csv.type = "button";
+    pick.setAttribute("aria-pressed", "false");
+    const picked = new Set();
+    let picking = false;
     const firstField = columns.find(exportable);
     const views = columns.filter(field => sortable(field) && field.of.shown?.view).length;
     const label = add(line, "label");
@@ -126,7 +129,7 @@
     };
     const actions = columns.filter(field => field.of.type === "offer");
     const bound = bind?.({box, body, fields, actions, path, message, tell, activity});
-    function output() {
+    function output(kind) {
       if (grid.hasAttribute("aria-busy")) {
         feedback.textContent = "Wait for the read to finish, then press again.";
         return;
@@ -135,14 +138,15 @@
         feedback.textContent = "Shorten the filter first.";
         return;
       }
-      return lines(displayed.filter(entry => !entry.gone).map(entry => entry.row), fields, true);
+      const rows = displayed.filter(entry => !entry.gone && (kind === "csv" || picked.has(entry.id)));
+      return lines(rows.map(entry => entry.row), fields, kind === "csv");
     }
     function report(words) {
       if (box.closest("[data-stale]")) words += " These rows are from before the last change.";
       feedback.textContent = words;
     }
     csv.onclick = () => {
-      const text = output();
+      const text = output("csv");
       if (text == null) return;
       const name = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").slice(0, 60).replace(/-$/, "");
       const link = doc.createElement("a");
@@ -159,6 +163,71 @@
         if (url) win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
       }
     };
+    function updateCopy() {
+      copy.hidden = !picked.size;
+      copy.textContent = "Copy picked (" + number.format(picked.size) + ")";
+    }
+    function toggle(tr) {
+      if (!picked.delete(tr.key)) picked.add(tr.key);
+      tr.mark.checked = picked.has(tr.key);
+      updateCopy();
+    }
+    function markRow(tr, entry, index) {
+      if (!picking || entry.gone) {
+        tr.mark?.remove();
+        tr.mark = null;
+        return;
+      }
+      if (!tr.mark) {
+        const mark = tr.mark = doc.createElement("input");
+        mark.type = "checkbox";
+        mark.className = "ct-pick";
+        mark.tabIndex = -1;
+        // A changed-row warning can move the checkbox between press and release.
+        mark.onpointerdown = e => mark.setPointerCapture(e.pointerId);
+        mark.onmousedown = e => e.preventDefault();
+        mark.onclick = () => {
+          tr.focus({preventScroll: true});
+          toggle(tr);
+        };
+        mark.ondblclick = e => e.stopPropagation();
+        tr.cells[fields.indexOf(firstField)].prepend(mark);
+      }
+      tr.mark.setAttribute("aria-label", "Pick row " + (index + 1));
+      tr.mark.checked = picked.has(tr.key);
+    }
+    pick.onclick = () => {
+      picking = !picking;
+      pick.setAttribute("aria-pressed", String(picking));
+      if (!picking) picked.clear();
+      updateCopy();
+      remeasure();
+    };
+    function copied(size) {
+      report("Copied " + number.format(size) + (size === 1 ? " row." : " rows."));
+    }
+    copy.onclick = async () => {
+      const text = output("copy");
+      if (text == null) return;
+      const size = picked.size;
+      feedback.textContent = "";
+      try {
+        await win.navigator.clipboard.writeText(text);
+        if (data) copied(size);
+      } catch {
+        if (data) feedback.textContent = "Clipboard unavailable. Focus a row and press Ctrl+C.";
+      }
+    };
+    body.addEventListener("copy", event => {
+      if (!picked.size || focusRow() !== doc.activeElement || !win.getSelection().isCollapsed) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      const text = output("copy");
+      if (text == null) return;
+      event.clipboardData.setData("text/plain", text);
+      copied(picked.size);
+    }, true);
+
     const layout = fields.map(field => ({field, th: add(head, "th"), col: add(group, "col")}));
     for (const {field, th} of layout) {
       th.scope = "col";
@@ -185,6 +254,11 @@
     sample.setAttribute("aria-hidden", "true");
     const name = add(sample, "span"), buttons = add(sample, "div"), gap = add(sample, "span");
     let available = [];
+    function remeasure() {
+      const top = port.scrollTop / height;
+      measure();
+      paint(top * height);
+    }
     function fit(rows) {
       if (!offers.length) return;
       available = offers.filter(field => {
@@ -222,7 +296,8 @@
       // CSS lays out the captions in the body's font. Virtual scrolling needs the resulting row height.
       sample.style.font = win.getComputedStyle(body).font;
       sample.style.width = (port.clientWidth || box.clientWidth) + "px";
-      name.style.width = press === 0 ? "0" : "calc(" + (sizes[0] || 0) + "ch + 6px)";
+      const mark = picking ? fields.indexOf(firstField) : -1;
+      name.style.width = press === 0 ? "0" : "calc(" + (sizes[0] || 0) + "ch + " + (mark === 0 ? 26 : 6) + "px)";
       sample.style.setProperty("--ct-min", press === 0 ? "0px" : "calc(" + Math.min(12, sizes[0] || 0) + "ch + 6px)");
       buttons.replaceChildren();
       for (const field of available) {
@@ -235,6 +310,7 @@
       }
       const ch = gap.getBoundingClientRect().width / 8;
       sizes.forEach((width, i) => { sizes[i] = Math.ceil(width * ch) + 16; });
+      if (mark > 0) sizes[mark] += 20;
       height = Math.max(density(), buttons.offsetHeight + 1);
       if (sizes.length && press !== 0) sizes[0] = Math.ceil(name.getBoundingClientRect().width);
       const pressRoom = sample.clientWidth - (press > 0 ? sizes[0] + 8 * ch : 0);
@@ -307,6 +383,7 @@
       }
       tr.tabIndex = active === id && (tr === doc.activeElement || !tr.contains(doc.activeElement)) ? 0 : -1;
       tr.setAttribute("aria-rowindex", index + 2);
+      if (picking || tr.mark) markRow(tr, entry, index);
       if (tr.entry === entry) return tr;
       if (tr.saved) for (const [button, original] of tr.saved) Object.assign(button, original);
       tr.saved = gone ? new Map() : null;
@@ -323,7 +400,11 @@
           cell(td, row, field === offers[0] ? available : [field], tr.saved);
         } else {
           const value = shown(row[field.name], field.of);
-          if (td.textContent !== value) td.textContent = td.title = value;
+          if (td.textContent !== value) {
+            td.title = value;
+            if (td.lastChild?.nodeType === 3) td.lastChild.data = value;
+            else td.append(value);
+          }
         }
       });
       return tr;
@@ -389,6 +470,8 @@
       held = changed || (hold && selected !== current);
       const found = (data.failed ? data.all : null) ?? data.found;
       csv.hidden = !data.rows.length;
+      pick.hidden = !firstField || !data.rows.length;
+      updateCopy();
       csv.disabled = !ordered.length || !firstField;
       const partial = data.rows.length < found ? " of " + number.format(found) : "";
       csv.textContent = "CSV (" + number.format(ordered.length) + partial + " rows)";
@@ -418,19 +501,29 @@
         (drawn.get(active) || filter).focus();
       }
     }
-    function arrange({changed, reset = false}) {
-      const ids = new Set(), byRow = new Map();
+    function arrange({changed, reset = false, reply = false}) {
+      const ids = new Map(), byRow = new Map();
       data.rows.forEach((row, i) => {
         let id = row.id == null ? i : "id:" + row.id;
+        const stable = row.id != null && !ids.has(id);
         if (ids.has(id)) {
           win.console.warn("Duplicate row id", path, id);
+          ids.get(id).stable = false;
           id = JSON.stringify([id, i]);
         }
-        ids.add(id);
-        byRow.set(row, {id, place: row.id ?? i, row,
-          choice: actions.map(field => row[field.name]).find(value => value?.select)});
+        const entry = {id, stable, place: row.id ?? i, row,
+          choice: actions.map(field => row[field.name]).find(value => value?.select)};
+        ids.set(id, entry);
+        byRow.set(row, entry);
       });
+      if (changed) picked.clear();
+      if (reply && picked.size) for (const entry of ordered) if (!entry.stable) picked.delete(entry.id);
       ordered = order(data.rows, fields, {sort, find: filter.value}).map(row => byRow.get(row));
+      if (picked.size) {
+        const keep = ordered.filter(entry => picked.has(entry.id) && (!reply || entry.stable));
+        picked.clear();
+        for (const entry of keep) picked.add(entry.id);
+      }
       if (changed) {
         const first = Math.floor(port.scrollTop / height);
         const end = Math.ceil((port.scrollTop + room()) / height) - 1;
@@ -508,7 +601,9 @@
         const size = Math.max(1, Math.floor(port.clientHeight / height) - 1);
         const to = {Home: 0, End: last, ArrowDown: at + 1, ArrowUp: at - 1,
           PageDown: at + size, PageUp: at - size}[key];
-        if (to != null) move(Math.max(0, Math.min(last, to)));
+        if (key === " " && e.target === tr && tr.mark) {
+          if (!e.repeat) toggle(tr);
+        } else if (to != null) move(Math.max(0, Math.min(last, to)));
         else if (step) {
           const stops = [tr, ...tr.querySelectorAll("button:enabled")];
           const next = stops[stops.indexOf(e.target) + step];
@@ -524,9 +619,7 @@
       win.cancelAnimationFrame(frame);
       frame = win.requestAnimationFrame(() => {
         if (!data) return;
-        const top = port.scrollTop / height;
-        measure();
-        paint(top * height);
+        remeasure();
       });
     });
     observer.observe(port);
@@ -542,9 +635,11 @@
       bound?.live(next.rows, next.rows.length < (next.all ?? next.found));
       grid.removeAttribute("aria-busy");
       measure();
-      arrange({changed});
+      arrange({changed, reply: true});
     }, destroy() {
       data = null;
+      picking = false;
+      picked.clear();
       bound?.destroy();
       win.clearTimeout(idle);
       observer.disconnect();

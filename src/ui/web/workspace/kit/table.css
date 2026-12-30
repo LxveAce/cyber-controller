@@ -83,6 +83,14 @@
 #workspace [data-stale] .ct-stops:not([hidden]) ~ .ct-scroll { opacity: 0.5; }
 #workspace .cc-table th button { width: 100%; text-align: inherit; border: 0; }
 #workspace .cc-table .ct-number { text-align: right; }
+#workspace .cc-table td input.ct-pick {
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  margin: 0 4px 0 0;
+  vertical-align: middle;
+  accent-color: var(--focus);
+}
 #workspace .cc-table [aria-selected=true] { background: var(--selection); }
 #workspace .cc-table .ct-gone { opacity: 0.5; }
 #workspace .cc-table tr:focus-visible { outline-offset: -2px; }
