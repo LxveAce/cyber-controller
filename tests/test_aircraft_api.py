@@ -38,7 +38,7 @@ def test_viewer_and_capture_use_shared_service(viewer):
     aircraft.start_viewer.assert_called_once_with("auto", "radio", stopped=ANY)
     assert client.post(BASE + "/capture", json={"on": "false"}).status_code == 400
     assert client.post(BASE + "/capture", json={"on": True}).json["active"]
-    aircraft.capture.assert_called_once_with(True)
+    aircraft.capture.assert_called_once_with(True, stopped=ANY)
     assert client.post(BASE + "/viewer/stop").json["drive"]
 
 

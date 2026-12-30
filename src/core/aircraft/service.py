@@ -210,13 +210,22 @@ class AircraftService:
         return dict(info, name=info["stem"], size=info["bytes"], points=counts.get("points", 0),
                     frames=counts.get("frames", 0), reason=self._capture_error or info["reason"])
 
-    def capture(self, on):
+    def capture(self, on, *, stopped: Admission | None = None):
+        """Record what is heard, or finish. *stopped* is as for :meth:`start_viewer`. Finishing
+        never asks it."""
         with self._lock:
             if type(on) is not bool:
                 return {"ok": False, "reason": "Choose whether to record."}
             if on and not self._viewer:
                 return {"ok": False, "reason": "Start the aircraft viewer first."}
+            if on and self._thread and self._stop.is_set():
+                return {"ok": False, "reason": "Aircraft reception is closing."}
             if on and not self._recording:
+                # The files take longer than STOP ALL may wait. Its stop of this feed waits for the
+                # lock held here, and ends the recording too.
+                with stop_gate.beginning(stopped) as late:
+                    if late:
+                        return _overtaken("aircraft capture")
                 self._capture_error = ""
                 points = [(p.icao, p.callsign, point) for p in self._tracker.snapshot()
                           for point in self._tracker.route(p.icao)]

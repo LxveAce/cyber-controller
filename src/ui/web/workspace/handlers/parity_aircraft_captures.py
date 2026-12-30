@@ -334,13 +334,17 @@ def bind(services):
                 if call.subjects != subjects:
                     abort(409, "The aircraft source changed.")
                 joined = not source["viewer"]
-                if joined and not air.start_viewer(air._source).get("viewer"):
-                    abort(409, "Could not join the drive feed.")
-                started = air.capture(True)
+                if joined:
+                    join = air.start_viewer(air._source, stopped=call.stopped)
+                    if not join.get("viewer"):
+                        abort(409, join["reason"] if join.get("stopped")
+                              else "Could not join the drive feed.")
+                started = air.capture(True, stopped=call.stopped)
                 if not started["ok"]:
                     if joined:
                         air.stop_viewer()
-                    abort(409, "Could not start recording. Check the clock and 32 MiB free space.")
+                    abort(409, started["reason"] if started.get("stopped") else
+                          "Could not start recording. Check the clock and 32 MiB free space.")
                 generation = uuid4().hex
                 active = library._active
                 recording = Recording(_key(generation), active, air._recording,

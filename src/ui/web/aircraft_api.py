@@ -150,16 +150,18 @@ def register(app, ctx):
         center = {"lat": fix.lat, "lon": fix.lon} if fix else None
         return dict(_page(_sample(points)), receiver=center, positions=len(points))
 
+    field_wiring.admitted_on_arrival(app, "aircraft_capture", "stopped", ctx.admit)
+
     @app.route("/api/aircraft/capture", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
-    def aircraft_capture():
+    def aircraft_capture(*, stopped=field_wiring.not_admitted):
         on = _body().get("on")
         if type(on) is not bool:
             _fail(400, "Choose whether to record.")
         if on and (refused := gate_api.refusal()):
             return refused
-        return service().capture(on)
+        return _started(service().capture(on, stopped=stopped))
 
     @app.route("/api/aircraft/captures")
     @ctx.requires_auth

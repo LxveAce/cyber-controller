@@ -22,9 +22,11 @@ pytest.importorskip("flask")
 from concurrent.futures import ThreadPoolExecutor
 
 from src.core import safety, stop_gate
+from src.core.aircraft import service as aircraft
 from src.core.qmnode import link
 from src.core.qmnode.run import ScannerRun
 from src.core.stop_order import Admission
+from src.ui.web.workspace.handlers import parity_aircraft_captures as recordings
 from src.ui.web.workspace.kit import envelope
 from tests.test_qm_link import BOARD, CHILD
 from tests.test_qm_run import Links, Ticket, real_registry
@@ -36,6 +38,7 @@ from tests.workspace import test_wire_capture as packets
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.scanner_shell import told
 from tests.workspace.test_flight_source import document, drive, offline
+from tests.workspace.test_parity_aircraft_captures import seed
 from tests.workspace.test_parity_receiver_handoff import receiver
 from tests.workspace.test_scanner_nodes import (  # noqa: F401
     fleet,
@@ -469,6 +472,117 @@ def aircraft_source_shared(request):
                    lambda: d.air._viewer, "aircraft",
                    lambda: flights(d, "detachViewer", viewer=reception(d)["viewer"]),
                    sender=Known)
+
+
+# A recording of the aircraft heard.
+
+def recording(d):
+    return d.air._captures.status()["active"]
+
+
+def files(d):
+    return sorted(path.name for path in d.air._captures.root.glob("*"))
+
+
+def record(d, *, joining=False):
+    """The request of the Captures panel, for a viewer's feed or a drive's."""
+    if joining and not d.drive.running():
+        drive(d)
+    if not joining and not d.air._viewer:
+        assert d.air.start_viewer("auto")["ok"]
+    # The panel offers a recording once the receiver is heard.
+    soon(lambda: d.air.status()["listening"])
+    desk = Bench(d.client, AIRCRAFT)
+    session = desk.send(recordings.LIST, order="newest").result["input"]["session"]
+    return pressed(desk, recordings.START, session=session)
+
+
+def finish(d):
+    desk = Bench(d.client, AIRCRAFT)
+    key = desk.send(recordings.LIST, order="newest").result["progress"]["record"]
+    return pressed(desk, recordings.FINISH, reviewed=False, record=key)
+
+
+@way("aircraft capture")
+def aircraft_capture(request):
+    with sky(request) as d:
+        def ask():
+            if not d.air._viewer:
+                assert d.air.start_viewer("auto")["ok"]
+            return older("/api/aircraft/capture", on=True)()
+        yield Door(d.client, "aircraft capture", ask, lambda: recording(d), lambda: files(d),
+                   "aircraft", older("/api/aircraft/capture", on=False), sender=Known)
+
+
+@way("aircraft capture, page")
+def aircraft_capture_page(request):
+    with sky(request) as d:
+        yield Door(d.client, "aircraft capture", lambda: record(d), lambda: recording(d),
+                   lambda: files(d), "aircraft", lambda: finish(d), sender=Known)
+
+
+@pytest.fixture
+def heard(request):
+    with sky(request) as d:
+        yield d
+
+
+def test_a_recording_that_would_join_a_drive_after_stop_all_joins_nothing(heard):
+    path, fields, headers = record(heard, joining=True)
+
+    answer = Known(heard.client.application, heard.client)(path, fields, stopped=True,
+                                                            headers=headers)
+
+    refused(answer, safety.STOPPED_FIRST.format("aircraft source"))
+    assert not heard.air._viewer and files(heard) == []
+
+
+def test_a_join_is_undone_when_stop_all_comes_before_its_recording(heard):
+    path, fields, headers = record(heard, joining=True)
+    join = heard.air.start_viewer
+    send = Known(heard.client.application, heard.client)
+
+    def join_then_press(*args, **options):
+        joined = join(*args, **options)
+        assert joined["viewer"]
+        send._stop_all()
+        send.answers.clear()
+        return joined
+
+    with patch.object(heard.air, "start_viewer", join_then_press):
+        answer = send(path, fields, stopped=False, headers=headers)
+
+    refused(answer, safety.STOPPED_FIRST.format("aircraft capture"))
+    assert not heard.air._viewer and heard.air._drive and files(heard) == []
+
+
+def test_a_recording_asked_for_while_the_receiver_closes_leaves_no_file(heard):
+    seed(heard.air._captures, 1735689600)
+    kept = files(heard)
+    closing, gone = threading.Event(), threading.Event()
+
+    class Slow(aircraft.Feed):
+        """A decoder that takes its time to end."""
+
+        def run(self, source, receiver_id, driving):
+            self.stop.wait()
+            closing.set()
+            assert gone.wait(WAIT)
+
+    with patch.object(aircraft, "Feed", Slow):
+        assert heard.air.start_viewer("auto")["ok"]
+        ending = threading.Thread(target=heard.air.cancel_all)
+        ending.start()
+        assert closing.wait(WAIT)
+        try:
+            said = heard.air.capture(True)
+            held = files(heard)
+        finally:
+            gone.set()
+        ending.join(WAIT)
+
+    assert (said["ok"], said["reason"]) == (False, "Aircraft reception is closing.")
+    assert kept and held == files(heard) == kept
 
 
 # Every door above.
