@@ -6,8 +6,10 @@ password, so a reply shows steps only when a macro is opened or imported.
 """
 
 import hashlib
+import hmac
 import json
 import re
+import secrets
 from dataclasses import asdict, dataclass
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -63,6 +65,8 @@ RevisionKey = Annotated[Key, re.compile(r"[0-9a-f]{64}"), Shown(hidden=True)]
 # A 503 of these routes is the encrypted store held by another program, before any write.
 REFUSALS = {400: "invalid", 401: "denied", 403: "denied", 404: "missing", 409: "conflict",
             413: "invalid", 422: "conflict", 423: "conflict", 429: "rate", 503: "unavailable"}
+# A subject is logged. A plain digest there would let a reader test a guess at a password in a step.
+_MARK = secrets.token_bytes(32)
 KEPT = {
     "plain": "a plain file. Anyone who can read this account's files can read it, passwords included",
     "secure": "encrypted. It opens only while the access gate is unlocked",
@@ -229,6 +233,10 @@ def _wire(draft: Draft) -> dict:
     return data
 
 
+def _mark(text: str) -> str:
+    return hmac.new(_MARK, text.encode(), hashlib.sha256).hexdigest()
+
+
 def _count(number: int, what: str) -> str:
     return f"{number} {what}" + ("" if number == 1 else "s")
 
@@ -249,7 +257,7 @@ def _writes(call, request):
 
 
 def _entry_subjects(call, request):
-    return (Subject("macro", request.entry, (("revision", request.revision),)),)
+    return (Subject("macro", request.entry, (("revision", _mark(request.revision)),)),)
 
 
 def _save_review(call, request):
@@ -267,8 +275,7 @@ def save(call, request: Save) -> Kept:
 
 
 def _draft_subjects(call, request):
-    text = json.dumps(_wire(request.macro), sort_keys=True).encode()
-    return (Subject("macro-draft", hashlib.sha256(text).hexdigest()),)
+    return (Subject("macro-draft", _mark(json.dumps(_wire(request.macro), sort_keys=True))),)
 
 
 def _copy_review(call, request):

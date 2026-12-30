@@ -14,7 +14,7 @@
         {detail: draft, cancelable: true}));
       host.replaceChildren(api.el("p", {textContent: taken
         ? "“" + draft.name + "” went to the editor."
-        : "The editor did not open. Reload the page and try again."}));
+        : "No editor is open here. Open Operate, Macros and try again."}));
     }
   }));
 }

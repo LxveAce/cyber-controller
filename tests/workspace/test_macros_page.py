@@ -1,5 +1,6 @@
 """The Macros page, from its request to the files in a temporary folder."""
 
+import hashlib
 import json
 import re
 from functools import partial
@@ -270,7 +271,13 @@ def test_no_review_reply_or_record_repeats_a_step(page):
         assert reply.state == "done", reply
         assert SECRET not in json.dumps([reply.review, reply.result])
     assert SECRET not in said(page)
-    assert re.search(r"macro-draft:[0-9a-f]{64}", said(page))
+    (mark,) = set(re.findall(r"macro-draft:([0-9a-f]{64})", said(page)))
+    # The record is read by people who may guess at the draft. They must not be able to test a guess.
+    for guess in (json.dumps(body, sort_keys=True), json.dumps(body)):
+        assert mark != hashlib.sha256(guess.encode()).hexdigest()
+    # A revision is the plain digest of the file, so it would test a guess as well.
+    for reply in (copied, saved):
+        assert reply.result["revision"] not in said(page)
     # The page leaves out of the review it draws every request field the reply withholds.
     items = {item["id"]: item for item in page.bench.snapshot()["commands"]}
     for id in ("macros.save", "macros.copy"):
