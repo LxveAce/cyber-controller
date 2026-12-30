@@ -146,10 +146,25 @@ test("Scan opens Sensing, uses the shared recorder and remains usable without na
     await tab("Server").click();
     assert.equal(await url.inputValue(), address);
     assert.doesNotMatch(await token.inputValue(), /z9/);
+    const mask = await token.inputValue();
+    assert.ok(mask);
+    await button("Save · WRITES").click();
+    await confirm.waitFor();
+    await press("Escape");
+    await dialog.waitFor({state: "detached"});
+    await seen("Cancelled.");
+    assert.equal(await token.inputValue(), mask);
     await profile.fill("Office");
     await review("Save");
     await seen("Profile · Office");
+    assert.equal(await token.inputValue(), mask);
     await role("combobox", "Saved RuView profiles").selectOption("Studio");
+    await button("Use profile · WRITES").click();
+    await confirm.waitFor();
+    await press("Escape");
+    await dialog.waitFor({state: "detached"});
+    await seen("Cancelled.");
+    assert.equal(await token.inputValue(), mask);
     await review("Use profile", words => assert.match(words, /Studio/));
     await seen("Profile · Studio");
     await button("Check server operations").click();
@@ -270,3 +285,86 @@ test("Scan opens Sensing, uses the shared recorder and remains usable without na
     assert.equal(count(), end);
     assert.deepEqual(errors, []);
 });
+
+async function recorder(t, selectNode = false) {
+    const view = await open(t, {path, server: "tests.workspace.test_sensingpage", init: clock});
+    const {page} = view;
+    await view.tell("configure");
+    await page.reload();
+    const root = page.locator(".ws-page").getByRole("region", {name: "Sensing", exact: true});
+    await root.getByText("RuView · Simulation").waitFor();
+    if (selectNode) {
+        await root.getByRole("tab", {name: "Calibration"}).click();
+        await root.getByRole("combobox", {name: "Calibration node"}).selectOption("0");
+    }
+    await root.getByRole("tab", {name: "Recordings"}).click();
+    await root.getByText("0 of 1,024 requests kept").waitFor();
+    await root.getByRole("textbox", {name: "Name for a new recording"}).fill("walk");
+    const start = root.getByRole("button", {name: "Start · WRITES", exact: true});
+    const confirm = page.getByRole("dialog").getByRole("button", {name: "Confirm"});
+    return {...view, root, start, confirm};
+}
+
+test("toolbar Start reviews the recording even with a calibration node selected", async t => {
+    const {page, confirm, invokes} = await recorder(t, true);
+    const toolbar = page.getByRole("toolbar", {name: "Document and devices"});
+    await toolbar.getByRole("button", {name: "Start", exact: true}).click();
+    await confirm.waitFor();
+    assert.equal(invokes.findLast(e => e.id === "sensing.start" || e.id === "sensing.begin")?.id,
+        "sensing.start");
+    assert.match(await page.getByRole("dialog").innerText(), /Start recording walk/);
+    await page.keyboard.press("Escape");
+});
+
+test("Run menu stops the recording on the selected server", async t => {
+    const {page, start, confirm, root, invokes} = await recorder(t);
+    await start.click();
+    await confirm.click();
+    await root.getByText("Recording started.").waitFor();
+    await page.keyboard.press("F10");
+    for (const name of ["Run", "Scan", "Sensing"]) {
+        await page.getByRole("menuitem", {name, exact: true}).press("Enter");
+    }
+    const menuStop = page.getByRole("menuitem", {name: /^Stop recording/});
+    assert.ok(await menuStop.isEnabled());
+    const sent = page.waitForResponse(response => response.url().endsWith("/api/work/invoke") &&
+        response.request().postDataJSON().id === "sensing.stop");
+    await menuStop.press("Enter");
+    await sent;
+    const stop = invokes.find(e => e.id === "sensing.stop");
+    assert.equal(stop.request.selection, invokes.find(e => e.id === "sensing.start").request.selection);
+    assert.equal(stop.reply.result.outcome, "stopped");
+});
+
+for (const event of ["Stop", "a document update"]) {
+    test("the Start reply after " + event + " shows its outcome and refreshes both lists", async t => {
+        const {page, start, confirm, root, hold} = await recorder(t);
+        const late = hold(e => e.id === "sensing.start" && e.decision);
+        await start.click();
+        await confirm.click();
+        await late.arrived;
+        if (event === "Stop") {
+            await root.getByRole("button", {name: "Stop recording · STOP"}).click();
+            await root.getByText("Recording stopped.").waitFor();
+        } else {
+            assert.ok(await page.evaluate(() => {
+                const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+                return window.workspace.update({documentId: boot.documentId, revision: boot.revision + 1});
+            }));
+        }
+        await root.getByText("1 of 1,024 requests kept").waitFor();
+        const refreshes = ["sensing.list", "sensing.history"].map(id => page.waitForRequest(request =>
+            request.url().endsWith("/api/work/invoke") && request.postDataJSON().id === id));
+        late.release();
+        await Promise.all(refreshes);
+        await root.getByRole("button", {name: "Start · WRITES", disabled: false}).waitFor();
+        assert.ok(await root.getByText("Recording started.").isVisible());
+        if (event === "Stop") {
+            assert.ok(await root.getByText("Recording stopped.").isVisible());
+            await root.getByText("No current name known. Check the server before starting again.").waitFor();
+        } else {
+            await root.getByText(/Last reported · walk_/).waitFor();
+        }
+        await root.getByText("Last written").waitFor();
+    });
+}

@@ -239,19 +239,29 @@
                 }
             };
 
-            async function send(name, request, receive) {
+            async function read(name, receive) {
                 const epoch = generation;
                 const ticket = Symbol();
                 tickets.set(name, ticket);
-                const reply = await context.attempt("sensing." + name, request);
+                const reply = await context.attempt("sensing." + name, {});
                 if (destroyed || epoch !== generation || tickets.get(name) !== ticket) return;
-                const data = reply?.state === "done" ? reply.result : null;
+                const data = reply?.result;
                 if (data?.selection && selection && data.selection !== selection &&
                     !["config", "reading"].includes(name)) {
                     refresh();
                     return;
                 }
-                receive(data, reply?.reason || (reply?.state === "unknown" ?
+                deliver(reply, receive);
+            }
+
+            async function write(name, body, receive) {
+                const reply = await context.attempt("sensing." + name, { ...body, selection });
+                // A new document revision can retire a read, but the server may already have acted.
+                if (mounted()) deliver(reply, receive);
+            }
+
+            function deliver(reply, receive) {
+                receive(reply?.state === "done" ? reply.result : null, reply?.reason || (reply?.state === "unknown" ?
                     "Outcome unknown. Check the server before trying again." : "Cancelled."), reply?.state);
             }
 
@@ -419,12 +429,16 @@
                     "A blank token removes it. Clear the name and address to disconnect.");
             } else saveNote.textContent = "Only operators can read or edit profiles.";
 
+            function restoreToken() {
+                token.value = config?.token_set ? "••••••" : "";
+            }
+
             async function changeProfile(name, data) {
                 writing = true;
                 const before = edit;
                 controls();
                 try {
-                    await send(name, { ...data, selection }, (saved, why) => {
+                    await write(name, data, (saved, why) => {
                         saveNote.textContent = !saved ? why : saved.run_only ?
                             "For this run only. " + text(saved.problem) : "Saved.";
                         if (saved) {
@@ -434,7 +448,7 @@
                         }
                     });
                 } finally {
-                    if (token) token.value = "";
+                    restoreToken();
                     writing = false;
                     controls();
                     if (mounted() && doc.activeElement === doc.body) (name === "save" ? save : use).focus();
@@ -443,7 +457,7 @@
 
             function readConfig() {
                 configBusy = true;
-                return send("config", {}, (data, why) => {
+                return read("config", (data, why) => {
                     if (!data) {
                         saveNote.textContent = why;
                         return;
@@ -461,7 +475,7 @@
                     if (!edit) {
                         profile.value = data.active;
                         url.value = data.url;
-                        token.value = data.token_set ? "••••••" : "";
+                        restoreToken();
                     }
                     controls();
                     readServer();
@@ -474,7 +488,7 @@
             const operations = panel(columns, "Server operations");
             const opNote = status(operations, "Check support without running commands.");
             const checkOps = button(operations, "Check server operations", () => {
-                send("operations", {}, (data, why) => {
+                read("operations", (data, why) => {
                     checks.replaceChildren();
                     opNote.textContent = !data ? why : data.operations.length ?
                         "Unknown means the check was inconclusive." : "No operations reported.";
@@ -487,7 +501,7 @@
             const catalog = panel(columns, "Models and LoRA profiles");
             const catalogNote = status(catalog);
             const catalogButton = button(catalog, "Refresh catalog", () => {
-                send("catalog", {}, (data, why) => {
+                read("catalog", (data, why) => {
                     if (!data) {
                         results.replaceChildren();
                         catalogNote.textContent = why;
@@ -543,7 +557,7 @@
             function checkCalibration() {
                 capture = null;
                 controls();
-                return send("check", {}, (m, why) => {
+                return read("check", (m, why) => {
                     measurement.textContent = !m ? "Measured state · Unknown. " + why :
                         "Measured state · " + m.status + " · Frames " + number(m.frame_count) +
                         " (minimum " + number(m.min_frames) + ") · Seconds " + number(m.elapsed_s) +
@@ -556,7 +570,7 @@
             async function calibrate(name, body) {
                 writing = true;
                 controls();
-                await send(name, { ...body, selection }, (data, why) => {
+                await write(name, body, (data, why) => {
                     outcome.textContent = !data ? why : [
                         data.acknowledged === true ? "Request acknowledged." :
                             data.acknowledged === false ? "Request refused." : "Acknowledgement uncertain.",
@@ -583,6 +597,7 @@
             const start = button(controlsRow, "Start · WRITES", () => record("start", {
                 name: input.value.trim(), exact: exact.checked, ending: exact.checked ? null : suffix
             }));
+            start.dataset.startCommand = "sensing.start";
             const preview = status(recorder);
             add(recorder, "p", "Start with a letter or digit. Use up to 57 letters, digits, dots, hyphens " +
                 "or underscores, or 64 for an exact name. Concurrent starts can overwrite a recording. " +
@@ -591,7 +606,8 @@
             const stopRow = add(recorder, "div", "", "sense-row");
             const stop = button(stopRow, "Stop recording · STOP", () => record("stop", {}));
             add(stopRow, "strong", "Stop ends whatever the server is recording, even if another program started it.", "ws-warning");
-            const recordStatus = status(recorder);
+            const startStatus = status(recorder);
+            const stopStatus = status(recorder);
             add(recorder, "p", "Neither a server file nor a local request proves current activity.");
             const lists = add(recordings, "div", "", "sense-columns");
             const reported = panel(lists, "Recordings reported by RuView");
@@ -615,7 +631,7 @@
                 controls();
             }
             function readList() {
-                return send("list", {}, (value, why) => {
+                return read("list", (value, why) => {
                     list = value;
                     files.replaceChildren();
                     if (!list?.recordings) add(files, "p", list?.problem?.message ||
@@ -628,7 +644,7 @@
                 });
             }
             function readHistory() {
-                return send("history", {}, (value, why) => {
+                return read("history", (value, why) => {
                     history = value;
                     attempts.replaceChildren();
                     capacity.textContent = !value ? why : value.requests.length + " of " +
@@ -649,11 +665,14 @@
                 if (name === "start") writing = true;
                 else stopping = true;
                 controls();
+                const target = selection;
                 const version = ++recorderVersion;
-                await send(name, { ...body, selection }, (data, why, state) => {
-                    if (version !== recorderVersion) return;
+                await write(name, body, (data, why, state) => {
+                    const overtaken = target !== selection || version !== recorderVersion;
                     recorderVersion++;
-                    if (data?.outcome === "unknown" || state === "unknown") {
+                    if (overtaken) {
+                        lastReported.textContent = "Current recording unknown. Check the server.";
+                    } else if (data?.outcome === "unknown" || state === "unknown") {
                         lastReported.textContent = "Last reported name unknown. Check the server and refresh the list.";
                     } else if (["stopped", "nothing recording"].includes(data?.outcome)) {
                         lastReported.textContent = "No current name known.";
@@ -666,10 +685,13 @@
                         "nothing recording": "The server was not recording.",
                         refused: "Request refused.", unknown: "Recording outcome unknown."
                     };
-                    recordStatus.textContent = !data ? why : [
+                    const reply = !data ? why : [
                         message[data.outcome], data.requested_id && "Requested · " + data.requested_id,
                         data.reported_id && "Reported · " + data.reported_id, data.watermark, data.note, data.problem
                     ].filter(Boolean).join(" ");
+                    const line = name === "start" ? startStatus : stopStatus;
+                    line.textContent = (target === selection ? "" : "Previous server · ") +
+                        (name === "start" ? "Start reply · " : "Stop reply · ") + reply;
                     refreshLists();
                     readServer();
                 });
@@ -695,6 +717,10 @@
                 disable(begin, denied || busy || unavailable || (!node.value && "Choose a node."));
                 disable(finish, denied || busy || unavailable || (!capture && "Check for a measured capture first."));
                 disable(stop, denied || unavailable || (stopping && "Waiting for Stop."));
+                if (mounted() && context.requests) {
+                    if (operator && !unavailable) context.requests["sensing.stop"] = { selection };
+                    else delete context.requests["sensing.stop"];
+                }
                 for (const item of [input, exact]) disable(item, denied || unavailable);
                 for (const item of [ending, automatic]) disable(item, denied || unavailable ||
                     (exact.checked && "Exact names have no ending.") || (!input.value.trim() && "Enter a name."));
@@ -709,7 +735,7 @@
                 generation++;
                 selection = config = server = history = list = capture = lastRead = null;
                 historical = false;
-                for (const el of [measurement, outcome, recordStatus, lastReported, capacity, opNote,
+                for (const el of [measurement, outcome, startStatus, stopStatus, lastReported, capacity, opNote,
                     catalogNote, checks, results, files, attempts, signal, problem, timing, readings]) el.replaceChildren();
                 source.textContent = "Server unknown";
                 profileName.textContent = operator ? "Reading profile…" : "Viewer";
@@ -739,7 +765,7 @@
                 const version = recorderVersion;
                 const epoch = generation;
                 try {
-                    await send("reading", {}, (data, why) => {
+                    await read("reading", (data, why) => {
                         if (!data) {
                             problem.textContent = why;
                             historical = readings.childElementCount > 0;
@@ -775,14 +801,14 @@
                     });
                 } finally {
                     readingBusy = false;
-                    if (mounted() && generation !== epoch && selection) readServer();
+                    if (mounted() && selection && (generation !== epoch || version !== recorderVersion)) readServer();
                 }
             }
 
             refresh = (manual = true) => {
                 if (!nativeBusy) {
                     nativeBusy = true;
-                    send("view", {}, native).finally(() => { nativeBusy = false; });
+                    read("view", native).finally(() => { nativeBusy = false; });
                 }
                 if (operator && (manual || !selection)) {
                     if (!configBusy) readConfig();
@@ -798,6 +824,7 @@
 
         function clear() {
             generation++;
+            if (context.requests) delete context.requests["sensing.stop"];
             refresh = null;
             clearInterval(timer);
             clearInterval(ageTimer);

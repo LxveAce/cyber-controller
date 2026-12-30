@@ -347,6 +347,15 @@ def test_save_refuses_credentials_in_the_address_before_review(rig):
     assert not read(rig, "config")["token_set"]
 
 
+def test_save_refuses_a_token_in_the_profile_name_before_review(rig):
+    key = read(rig, "config")["selection"]
+    result = rig.bench.send("sensing.save", selection=key, url=rig.server.url,
+                            name="Studio-q7", token="q7")
+    assert result.code == "invalid" and not result.review
+    assert "q7" not in result.reason
+    assert not read(rig, "config")["profiles"]
+
+
 if __name__ == "__main__":
     import os
 
@@ -360,6 +369,8 @@ if __name__ == "__main__":
             request = json.loads(line)
             if "tell" in request:
                 action = request["tell"]
+                if action == "configure":
+                    configure(rig, token="q7")
                 if action == "viewer":
                     viewer = True
                 if action == "many":
