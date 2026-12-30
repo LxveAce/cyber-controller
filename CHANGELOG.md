@@ -4,6 +4,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- The Bluetooth page shows which of your boards heard each device, with each board's own signal and age, and how many devices and reports the live lists dropped. You can remove one live scan report or clear them all.
+- STOP ALL no longer waits for slow survey, radio or scanner starts. Failed deep scan listeners no longer prevent another start.
 - Pi image downloads now reject incomplete files, check published hashes and keep checked images for reuse.
 - Firmware lists now mark M5Gotchi, MinigotchiV3 and Pwnagotchi `lab-only`, because they send deauthentication frames without asking for a target. Nothing is blocked.
 - Evidence now shows drone detector board reports alongside Dragon reports. Surveys include Drone by default. For drives, enable Drone in Notifications.
