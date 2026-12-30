@@ -278,9 +278,9 @@ STOP_PLAN_KINDS = ("try", "held", KIND_OWED, "changed", KIND_UNSUPPORTED, KIND_B
 STOP_PLAN_NOTE = (
     "What the app would try if STOP ALL were pressed now, read at one moment. If another "
     f"action holds a port at the press, STOP ALL waits up to {WAIT_SECONDS:g} seconds for it; "
-    "after that the stop is left owed for the port, or the result says it did not go. The app "
-    "sends lines and cannot tell whether a board stops. This lists boards only: STOP ALL for "
-    "every board also asks this app's own work to stop.")
+    "after that the stop is left owed for the port, or the result says it did not go or may "
+    "still go. The app sends lines and cannot tell whether a board stops. This lists boards "
+    "only: STOP ALL for every board also asks this app's own work to stop.")
 
 
 @dataclass(frozen=True)

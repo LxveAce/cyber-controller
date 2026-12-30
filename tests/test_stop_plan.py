@@ -191,11 +191,12 @@ def test_an_old_id_cannot_describe_a_replacement_stop(monkeypatch, joined_to_the
         engine.dispatch(engine.plan(STOP), origin=Origin.PERSON)
         plan = engine.plan(STOP)
         assert dm.withdraw_owed_stop(PORT, plan.pending[PORT])
-        engine.dispatch(engine.plan(STOP), origin=Origin.PERSON)
         row, = engine.stop_rows(plan)
         assert (row.kind, row.earlier) == ("changed", "none")
         assert row.words == ("COM7: an earlier STOP ALL for it ended while the plan was read. "
                              "Read the plan again.")
+        engine.dispatch(engine.plan(STOP), origin=Origin.PERSON)
+        assert engine.stop_rows(plan) == (row,)
         assert not conn.written
     assert conn.written == ["stopscan\n"]
 
