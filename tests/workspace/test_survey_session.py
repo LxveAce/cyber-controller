@@ -9,6 +9,7 @@ import re
 import socket
 import sys
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -35,9 +36,11 @@ from src.core.qmnode.run import ScannerRun
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
+from src.protocols.drone_mesh import DroneMeshProtocol
 from src.ui.web import gate_api
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.survey_rig import NODE, OTHER_NODE, SPARE, NodeLinks, Radios, until
+from tests.test_drone_mesh_protocol import _FULL
 from tests.test_qm_run import Ticket, real_registry
 from tests.workspace import bench
 from tests.workspace.test_dispatch import INVOKE, factory, sign_in
@@ -299,6 +302,60 @@ def test_off_page_reports_stop_receipt_and_shutdown(desk):
     assert desk.engine.state()["id"] != first
     desk.field.close_all()
     assert not desk.engine.running() and not desk.boards.running()
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_drone_board_reports_belong_to_the_selected_survey(desk, mixed):
+    desk.prefs["alerts"].pop("recon_categories")
+    desk.plug("USB-A", "drone-mesh")
+    desk.plug("USB-C", "drone-mesh")
+    if mixed:
+        desk.plug("USB-B", NAME)
+    fix(desk)
+    desk.start(boards=["USB-A", "USB-B"] if mixed else ["USB-A"])
+    desk.reaches("board:USB-A", "Running")
+    seen = []
+    desk.field.hub.subscribe("detector", seen.append)
+    parser = DroneMeshProtocol()
+    stamp = Heard(session=1, seq=1, port="USB-A", firmware="drone-mesh",
+                  link=Link.WIRED, at=0, wall=time())
+    feed = desk.inputs.feed
+    feed.publish(parser.parse_line(_FULL), replace(stamp, port="USB-C"), "")
+    feed.publish(parser.parse_line(_FULL), replace(stamp, seq=2), "")
+    assert feed.idle(10)
+    report, = seen
+    assert report.session_id == desk.engine.state()["id"]
+    desk.field.hub.publish("detector", replace(report, session_id="earlier"))
+    other = replace(report.sources[0], id="USB-C")
+    desk.field.hub.publish("detector", replace(report, sources=(other,)))
+    if mixed:
+        desk.detect()
+    drone = "Drone: aa:bb:cc:dd:ee:ff RSSI:-55"
+    pilot = "Pilot: https://maps.google.com/?q=37.775100,-122.420000"
+    for seq, line in enumerate((drone, pilot), 3):
+        feed.publish(parser.parse_line(line), replace(stamp, seq=seq), "")
+    assert feed.idle(10)
+    desk.heard(2 + mixed)
+    desk.stop()
+    state = desk.engine.state()
+    assert state["observations"] == 2 + mixed and state["distinct"] == {}
+    assert state["alerts"] == state["logged"] == 1 + mixed
+    assert state["lost"] == state["unread"] == 0
+    assert desk.rows()["board:USB-A"]["reports"] == 2
+    if mixed:
+        assert desk.rows()["detector:USB-B"]["reports"] == 1
+    rows = {r["transport"]: r for r in desk.engine.devices()}
+    board = rows["drone-mesh"]
+    assert board["address"] == "USB-A:drone" and board["count"] == 2
+    assert all(r["receiver"] is None and not r["places"] for r in rows.values())
+    reply = desk.read()
+    labels = {r["transport"]: r["distinct"] for r in reply["transports"]}
+    assert labels["Drone detector"] == "Not counted"
+    if mixed:
+        assert labels["Detector"] == "Not counted"
+    for marker in ("aa:bb", "1581F5", "37.774929", "USB-A:drone", "private"):
+        assert marker not in logged(desk) and marker not in json.dumps(reply)
+    assert "USB-A" not in logged(desk)
 
 
 def test_distinct_after_retirement_and_separate_limit(desk, monkeypatch):

@@ -2,14 +2,17 @@
 
 from threading import Condition, Lock, RLock
 from time import monotonic
+from uuid import uuid4
 
 from src.core import safety
+from src.core.field.alert import Alert
 from src.core.field.codec import identifier, sequence
 from src.core.field.observation import Observation
 from src.core.observe.feed import AtClose, Heard
 from src.core.stop_order import Admission
 from src.protocols.dragon_detector import NAME as DRAGON
-from src.protocols.events import ApListed, ApSeen, BleReport, BleSeen, ClientSeen
+from src.protocols.drone_mesh import DroneFound, DroneSource
+from src.protocols.events import ApListed, ApSeen, BleReport, BleSeen, ClientSeen, rssi_of
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
 
 MAILBOX_SIZE = 2048
@@ -61,6 +64,28 @@ def _observation(event: ApSeen | ClientSeen | BleSeen | BleReport, heard: Heard,
     return Observation.from_json(row)
 
 
+def _detector(event: DroneFound, heard: Heard, session_id: str) -> Alert | None:
+    if heard.firmware != "drone-mesh":
+        return None
+    if event.source is DroneSource.MESH and event.rssi is None:
+        return None  # A Pilot line continues the preceding Drone report.
+    signal = rssi_of(event.rssi)
+    if event.source is DroneSource.USB and signal == 0:
+        signal = None  # USB also uses zero for a missing reading.
+    decoded = bool(event.basic_id) or event.has_drone_location
+    row = dict(
+        id="drone-" + uuid4().hex, transport="drone-mesh", category="drone", label="Drone",
+        key=heard.port + ":drone", session_id=session_id, count=1, rssi_peak=signal,
+        sources=[dict(family="board", id=heard.port, via="", hops=None, air=False)],
+        time_utc=heard.wall, first_seen=heard.wall, last_seen=heard.wall,
+        confidence="high" if decoded else "medium", priority=3 if decoded else 2,
+        evidence=["Remote ID reported by the detector board. "
+                  "Identity and position are self-reported."],
+        name="", vendor="", incident="", receiver=None, state="new",
+    )
+    return Alert.from_json(row)
+
+
 class _Run:
     def __init__(self, hub, session_id, ports):
         self.hub = hub
@@ -78,7 +103,10 @@ class _Run:
         self.listening = None
 
     def listen(self, feed) -> None:
-        self.listening = feed.on(self.observe, ApSeen, ApListed, ClientSeen, BleSeen, BleReport,
+        kinds = (ApSeen, ApListed, ClientSeen, BleSeen, BleReport)
+        if self.session_id is not None:
+            kinds += (DroneFound,)
+        self.listening = feed.on(self.observe, *kinds,
                                  name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN,
                                  ports=None if self.ports is None else frozenset(self.ports),
                                  exclude_firmware=frozenset((DRAGON, QUARTERMASTER)),
@@ -86,21 +114,27 @@ class _Run:
 
     def observe(self, event, heard):
         item = None
-        if not isinstance(event, ApListed):
-            try:
+        dropped = isinstance(event, ApListed)
+        try:
+            if isinstance(event, DroneFound):
+                channel = "detector"
+                item = _detector(event, heard, self.session_id)
+            elif not dropped:
+                channel = "observation"
                 item = _observation(event, heard, self.session_id)
-            except (ValueError, TypeError):
-                item = None
+        except (ValueError, TypeError):
+            dropped = True
         with self.gate:
             if self.stopped:
                 return
             self.decided += 1
-            if item is None:
+            if dropped:
                 self.dropped += 1
+            if item is None:
                 return
             self.publishing = True
         try:
-            self.hub.publish("observation", item)
+            self.hub.publish(channel, item)
         finally:
             with self.gate:
                 self.publishing = False

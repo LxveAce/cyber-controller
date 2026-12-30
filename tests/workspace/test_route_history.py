@@ -216,6 +216,19 @@ def test_an_entry_shows_what_the_log_holds(desk):
     assert (detector["transport"], detector["grade"]) == ("Detector", "high")
 
 
+def test_drone_detector_input_is_never_an_address(desk):
+    key = "private-board:drone"
+    desk.write(FULL, [entry(1, transport="drone-mesh", key=key, category="drone",
+                            name="", vendor="", receiver=None, label="Drone")])
+    row, = desk.open()["entries"]["rows"]
+    assert row["transport"] == "Drone detector" and row["address"] is None
+    assert key not in json.dumps(row)
+    for csv_format in (False, True):
+        copy, _ = desk.save(csv=csv_format)
+        text = copy["file"]["text"]
+        assert "drone-mesh" in text and "private-board" not in text
+
+
 def test_a_locked_gate_opens_a_full_log_without_what_identifies(desk, monkeypatch):
     desk.write(FULL, [entry(1), entry(2, transport="dragon", key="COM9:camera", name="Name 1")])
     assert "Name 1" in json.dumps(desk.open())

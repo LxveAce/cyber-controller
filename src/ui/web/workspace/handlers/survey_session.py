@@ -18,6 +18,7 @@ from src.core.alerts.evidence_log import free_bytes
 from src.core.alerts.quiet_hours import audio_muted
 from src.core.alerts.recon import _DEFAULT_CATEGORIES, _RECON_CATEGORIES, LIVE, Plan
 from src.core.drive.recorder import DriveRecorder
+from src.core.field.alert import INPUT_KEYED
 from src.core.hostradio import wifi_inventory
 from src.core.uploads.queue import automatic
 from src.protocols.dragon_detector import NAME as DETECTOR
@@ -58,7 +59,8 @@ NONE = {"board": ("Boards", "No board with a report feed is connected. Connect o
         "detector": ("Detectors", "No detector is connected."), "node": ("Scanner nodes", NO_NODE)}
 STATES = {"starting": "Starting", "running": "Running", "refused": "Refused", "lost": "Lost",
           "released": "Released", "unconfirmed": "Not confirmed"}
-TRANSPORTS = {"wifi": "Wi-Fi", "ble": "Bluetooth", "dragon": "Detector"}
+TRANSPORTS = {"wifi": "Wi-Fi", "ble": "Bluetooth", "dragon": "Detector",
+              "drone-mesh": "Drone detector"}
 
 
 # A MAC address, also as Linux writes it into an adapter's name, and the serial number that a
@@ -668,7 +670,7 @@ def _input_rows(field, state):
 def _transports(state):
     for key, held in sorted(state["transports"].items()):
         total = state["distinct"].get(key)
-        distinct = ("Not counted" if key == "dragon" or total is None else
+        distinct = ("Not counted" if key in INPUT_KEYED or total is None else
                     f"{total} or more" if total >= engine.DISTINCT_LIMIT else str(total))
         yield Transport(key, TRANSPORTS.get(key, key), distinct, held["listed"], held["flagged"])
 

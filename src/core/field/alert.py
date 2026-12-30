@@ -3,10 +3,25 @@
 from dataclasses import dataclass
 
 from .codec import (
-    Record, checked, choice, epoch, identifier, integer, latitude, longitude,
-    note, number, optional, sequence, structure, text,
+    Record,
+    checked,
+    choice,
+    epoch,
+    identifier,
+    integer,
+    latitude,
+    longitude,
+    note,
+    number,
+    optional,
+    sequence,
+    structure,
+    text,
 )
 from .source import SourceRef
+
+#: Transports whose key names the input that reported, never a device.
+INPUT_KEYED = frozenset(("dragon", "drone-mesh"))
 
 
 @dataclass(frozen=True)
@@ -17,7 +32,7 @@ class Alert(Record):
     label: str = checked(text)
     confidence: str = checked(choice("none", "low", "medium", "high"))
     evidence: tuple[str, ...] = checked(sequence(note))
-    transport: str = checked(choice("wifi", "ble", "bt", "lora", "aircraft", "mesh", "dragon"))
+    transport: str = checked(choice("wifi", "ble", "bt", "lora", "aircraft", "mesh", *INPUT_KEYED))
     key: str = checked(identifier)
     name: str = checked(text)
     vendor: str = checked(text)

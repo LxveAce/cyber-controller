@@ -17,6 +17,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
 from src.core.alerts.recon import Plan, ReconMode
+from src.core.drive.board_feed import _detector
 from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.mesh import MeshPacket
@@ -25,10 +26,13 @@ from src.core.field.source import SourceRef
 from src.core.toolkit.event_review import build_event_review
 from src.core.toolkit.reference_index import ReferenceIndex
 from src.protocols.dragon_detector import DragonDetectorProtocol
+from src.protocols.drone_mesh import DroneMeshProtocol
 from src.ui.web.workspace.handlers import wire_evidence
 from src.ui.web.workspace.kit import dispatch
 from tests.survey_rig import Feed
 from tests.test_alert_classify import observation
+from tests.test_board_road import HEARD
+from tests.test_drone_mesh_protocol import _FULL
 from tests.test_field_scaffold import assert_owner_only
 from tests.test_log_files import _a_link_to_a_folder
 from tests.workspace import finder_rig
@@ -362,6 +366,40 @@ def test_detector_and_tentative_travel(tmp_path):
         assert "receiver" not in str(history)
 
 
+def detector_pair(field):
+    store = field.service("drive_store")
+    saved = store.create("live", "Two detectors")
+    heard = replace(HEARD, firmware="drone-mesh", port=BOARD.id, wall=BASE + 12)
+    report = _detector(DroneMeshProtocol().parse_line(_FULL), heard, saved.id)
+    log = drive_evidence(store, saved.id)
+    assert log.append(report)
+    assert log.append(replace(detector(BASE + 8, -52, "drone"), session_id=saved.id))
+    store.save(replace(saved, state="stopped", started_at=BASE - 10))
+    return report
+
+
+def test_both_detector_reports_survive_review_and_redacted_export(tmp_path):
+    with workspace(tmp_path) as (client, headers, field, engine, records):
+        report = detector_pair(field)
+        result = read(client, headers, report.session_id)
+        assert result == read(client, headers, report.session_id)
+        board, dragon = result["history"]["rows"]
+        assert (board["kind"], board["sources"], board["time"]) == (
+            "Drone detector report", ["board"], BASE + 12)
+        assert (dragon["kind"], dragon["sources"], dragon["time"]) == (
+            "Dragon report", ["dragon"], BASE + 8)
+        assert [r.transport for r in engine.call_args.kwargs["dragon_alerts"]] == ["dragon"]
+        message = export_event(client, headers, report.session_id)
+        decision = client.post(INVOKE, headers=headers, json=message).json["decision"]
+        confirm = headers | {"X-Workspace-Decision": decision, "X-Workspace-Confirm": "true"}
+        reply = client.post(INVOKE, headers=confirm, json=message)
+        assert reply.status_code == 200
+        saved = check_export(tmp_path, reply.json["result"])
+        assert [row["kind"] for row in saved["rows"]] == [board["kind"], dragon["kind"]]
+        for marker in ("aa:bb", "1581F5", "37.77", "122.42", report.key, report.id):
+            assert marker not in json.dumps([saved, result])
+
+
 def check_export(root, receipt):
     assert receipt["kind"] == "evidenceExport" and receipt["folder"] == "evidence-exports"
     assert receipt["file"] == "evidence-" + receipt["sha256"][:20] + ".json"
@@ -490,6 +528,13 @@ def serve(root):
         combine(watch)
         burst(watch)
         travel(field, root)
+        report = detector_pair(field)
+        watch._settings["categories"].append("drone")
+        watch._process("detector", replace(report, session_id=watch._session))
+        survey = field.service("recon")
+        survey._process(survey._survey, "detector", replace(
+            report, session_id=survey._survey.id, sources=(replace(BOARD, id="COM7"),),
+            key="COM7:drone"))
         for line in sys.stdin:
             message = json.loads(line)
             path = message["path"]

@@ -13,6 +13,7 @@ from src.core.alerts.categories import load_categories
 from src.core.alerts.classify import own_label
 from src.core.alerts.evidence_log import CSV_HEAD, EvidenceLog, export_line, redacted
 from src.core.alerts.recon import ENDINGS, LIVE
+from src.core.field.alert import INPUT_KEYED
 
 from ..kit.commands import (
     SHARES,
@@ -212,7 +213,7 @@ def _entry(alert, number):
         return HIDDEN if hidden else value
 
     # The key of a detector's report names a port and a category, no device.
-    address = None if alert.transport == "dragon" else private(alert.key)
+    address = None if alert.transport in INPUT_KEYED else private(alert.key)
     return Entry(str(number), _utc(alert.time_utc), alert.confidence,
                  CATEGORIES.get(alert.category, alert.category), own_label(alert),
                  TRANSPORTS.get(alert.transport, alert.transport), address, private(alert.name),

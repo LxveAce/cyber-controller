@@ -129,7 +129,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
       assert.deepEqual(result.selection, event.request);
       assert.deepEqual(JSON.parse(await raw.textContent()), result);
       assert.equal(await rows.count(), result.shown);
-      assert.doesNotMatch(await raw.textContent(), /private|25:DF|example.invalid/);
+      assert.doesNotMatch(await raw.textContent(), /private|25:DF|example.invalid|aa:bb|1581F5|37\.77|122\.42|COM7/);
       assert.deepEqual(await rows.evaluateAll(items => items.map(r => r.querySelector("span").firstChild.textContent)),
         result.history.rows.map(row => row.category));
     }
@@ -156,6 +156,25 @@ test("Evidence reads the selected history once, clears refused reads and unmount
   await page.locator(".ws-raw-toggle").click();
 
   const [second, first, measured] = latest.recordings;
+  const pair = latest.recordings.at(-1);
+  const reports = await run(() => source.selectOption({label: "Drive " + pair}));
+  assert.equal(reports.total, 2);
+  for (const [name, grade, signal, time, family, reason] of [
+    ["Drone detector report · Drone detector", "high", -63, "00:00:12", "board",
+      "Detector board · host receipt · Identity and position self-reported"],
+    ["Dragon report · Dragon", "medium", -52, "00:00:08", "dragon", "External detector · host receipt"]
+  ]) {
+    const report = panel.getByRole("group", {name, exact: true});
+    const summary = await report.innerText();
+    for (const text of [...name.split(" · "), grade, signal + " dBm", "2025-01-01 " + time + " UTC", "× 1"]) {
+      assert.ok(summary.includes(text), summary);
+    }
+    await report.click();
+    const expanded = await report.innerText();
+    assert.ok(expanded.includes(reason), expanded);
+    assert.match(expanded, new RegExp("Source\\s+" + family + "\\b"));
+  }
+  assert.deepEqual(await run(() => button.click()), reports);
   const saved = await run(() => source.selectOption(measured));
   assert.equal(saved.gaps.brokenReferences, 0);
   assert.ok(await panel.getByText("No references recorded", {exact: true}).isVisible());
@@ -267,7 +286,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
   await run(() => source.selectOption(second));
   await run(() => save.click(), 403);
   assert.equal(await dialog.count(), 0);
-  const recent = await run(() => source.selectOption("recent"));
+  const recent = await run(() => source.selectOption({label: "Recent drive notices"}));
   const notices = recent.history.rows;
   assert.ok(notices.some(row => row.count === 2 && row.signal === -28 && row.sources.length === 2));
   assert.ok(notices.some(row => row.kind === "Category summary"));
@@ -275,7 +294,13 @@ test("Evidence reads the selected history once, clears refused reads and unmount
   assert.ok(notices.some(row => row.category === "Possible network conflict"));
   assert.ok(notices.some(row => row.category === "Disconnect frames"));
   assert.ok(notices.some(row => row.reason.includes("Estimated from reported LoRaWAN")));
-  const survey = await run(() => source.selectOption("survey"));
+  const survey = await run(() => source.selectOption({label: "Recent survey notices"}));
+  for (const result of [recent, survey]) {
+    const board = result.history.rows.filter(row => row.radio === "drone-mesh");
+    assert.equal(board.length, 1);
+    assert.equal(board[0].kind, "Notice");
+    assert.deepEqual(board[0].sources, ["board"]);
+  }
   assert.match(survey.history.rows[0].reason, /Possible co-travel/);
   await rows.first().click();
   assert.match(await panel.innerText(), /Identity and intent unknown/);

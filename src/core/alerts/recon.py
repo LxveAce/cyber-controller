@@ -14,7 +14,7 @@ from math import asin, cos, radians, sin, sqrt
 from secrets import token_bytes
 
 from src.core import install, safety, stop_gate
-from src.core.field.alert import Alert
+from src.core.field.alert import INPUT_KEYED, Alert
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.field.geo import freshness
 from src.core.hostradio.service import radio_control
@@ -785,6 +785,9 @@ class ReconMode:
                 self._changed.notify_all()
 
     def _offer(self, survey, channel, item):
+        if (channel == "detector" and item.transport == "drone-mesh"
+                and item.session_id != survey.id):
+            return
         entry = survey.owner(item.sources if channel == "detector" else (item.source,))
         if entry is None:
             return
@@ -834,7 +837,7 @@ class ReconMode:
             report.transport, report.address, report.heard_at, report.receiver)
         with self._lock:
             survey.transports.add(transport)
-            if transport != "dragon":
+            if transport not in INPUT_KEYED:
                 survey.count_address(report)
             key = (transport, report.address_type, address)
             old = survey.rows.get(key)

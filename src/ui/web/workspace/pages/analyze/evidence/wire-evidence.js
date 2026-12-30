@@ -46,10 +46,11 @@ WorkspaceRoutes.registerExtension("evidence", "wire-evidence", (root, context) =
   const stamp = value => new Date(value * 1000).toISOString().replace("T", " ").replace(/\.\d+Z$/, " UTC");
   const number = value => value ?? "Unknown";
   const radio = {wifi: "Wi-Fi", ble: "Bluetooth LE", bt: "Bluetooth", lora: "LoRa",
-    dragon: "Dragon", aircraft: "Aircraft", mesh: "Mesh"};
+    dragon: "Dragon", "drone-mesh": "Drone detector", aircraft: "Aircraft", mesh: "Mesh"};
 
   function entry(row) {
     const details = add(output, "details");
+    details.setAttribute("aria-label", row.kind + " · " + radio[row.radio]);
     const summary = add(add(details, "summary"), "span");
     for (const text of [row.category, row.kind, row.grade, radio[row.radio],
       row.signal == null ? "Unknown" : row.signal + " dBm" + (row.estimated ? " (est.)" : ""),

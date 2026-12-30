@@ -168,6 +168,9 @@ def _alert(alert, categories, networks, kind, event=None):
     if event:
         kind = event.source + " report"
         reason = "External detector · " + event.clock
+    elif alert.transport == "drone-mesh" and kind == "Report":
+        kind = "Drone detector report"
+        reason = "Detector board · host receipt · Identity and position self-reported"
     elif alert.transport == "wifi" and any(s.startswith(_FRAMES) for s in alert.evidence):
         kind += " · Frame"
         reason = "Reported frame · Sender, cause and intent unknown"
