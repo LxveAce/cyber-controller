@@ -24,7 +24,7 @@ from src.core.field.drive import DriveWarning
 from src.core.field.surveydb import SurveyReadOnly, open_survey
 from src.security import win_acl
 from tests import drive_folders as drives
-from tests.test_surveydb_write import WithoutWal
+from tests.test_surveydb_write import WithoutWal, ask
 
 
 def no_cache(*args):
@@ -340,8 +340,29 @@ def test_absent_stream_and_empty_stream(tmp_path, importer):
     staged = stage(importer, path)
     sizes = {item.name: item.size for item in staged.files}
     assert "track.jsonl" not in sizes and sizes["evidence.jsonl"] == 0
+    head = ask(staged.store.folder, "SELECT h.last_ord FROM head h JOIN stream s"
+                                    " ON s.n = h.stream WHERE s.name = ?", streams.EVIDENCE.name)
+    assert head == [(0,)]
     assert next(staged.store.lines(path.name, streams.TRACK)).ord == 1
     assert not real(importer.compare(staged))
+
+
+@pytest.mark.parametrize("changed", ["stopped_at", "since"])
+def test_clean_drive_keeps_both_times(tmp_path, importer, monkeypatch, changed):
+    path = drives.clean_full(tmp_path)
+    drive = importer.store.load(path.name)
+    warning = DriveWarning("storage", "earlier", drive.started_at, False, True)
+    importer.store.save(replace(drive, warnings=(warning,)))
+    staged = stage(importer, path)
+    stored = staged.store.session(path.name)
+    if changed == "stopped_at":
+        altered = replace(stored, stopped_at=stored.stopped_at + 1000)
+    else:
+        altered = replace(stored, warnings=(replace(warning, since=warning.since + 1000),))
+    monkeypatch.setattr(staged.store, "session", lambda key: altered)
+    passes(monkeypatch)
+    assert real(importer.compare(staged)) == [("manifest", "session.json", None)]
+    assert_idle(importer)
 
 
 @pytest.mark.parametrize("fault", ["prefix", "suffix", "extra", "part", "started_at", "warning",
@@ -790,6 +811,24 @@ def test_untouched_checks_the_whole_folder(tmp_path, importer, change, monkeypat
     assert_idle(importer)
 
 
+def test_part_added_during_hashing_refuses_the_folder(tmp_path, importer, monkeypatch):
+    path = drives.clean_full(tmp_path)
+    staged = stage(importer, path)
+    added = path / "part-00009.jsonl"
+
+    def add_part(handle, algorithm):
+        if Path(handle.name) == path / "session.json":
+            added.write_bytes(b"{}\n")
+        return file_digest(handle, algorithm)
+
+    monkeypatch.setattr(untouched, "file_digest", add_part)
+    passes(monkeypatch)
+    result = importer.compare(staged)
+    assert added.is_file()
+    assert real(result) == [("untouched", "folder", None)]
+    assert_idle(importer)
+
+
 def test_byte_check_distinguishes_empty_from_missing(tmp_path, importer):
     path = drives.clean_full(tmp_path)
     (path / "evidence.jsonl").write_bytes(b"")
@@ -867,3 +906,18 @@ def test_replaced_scratch_is_neither_read_nor_removed(tmp_path, importer, monkey
         with pytest.raises(OSError):
             importer.compare(staged)
     assert target.exists()
+
+
+@pytest.mark.parametrize("depth", [450, 600])
+@pytest.mark.parametrize("opening, closing", [(b"[", b"]"), (b'{"key":', b"}")])
+def test_deep_track_comparison(tmp_path, importer, opening, closing, depth):
+    path = drives.clean_full(tmp_path)
+    track = path / "track.jsonl"
+    track.write_bytes(b'{"nested":' + opening * depth + b"1" + closing * depth + b"}\n")
+    with protect(path):
+        staged = stage(importer, path)
+        assert next(staged.store.lines(path.name, streams.TRACK)).text is not None
+        result = importer.compare(staged)
+        assert real(result) == ([("pages", "track.jsonl", 1)] if depth == 600 else [])
+        assert [d.check for d in result.differences if d.file == "pending"] == list(PENDING)
+        assert_idle(importer)

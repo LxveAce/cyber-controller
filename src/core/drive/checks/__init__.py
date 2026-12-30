@@ -27,10 +27,18 @@ def logical(folder, name):
 
 
 def same(left, right):
+    try:
+        return _same(left, right)
+    except RecursionError:
+        # The JSON decoder can accept deeper nesting than the comparison can prove equal.
+        return False
+
+
+def _same(left, right):
     if type(left) is not type(right):
         return False
     if isinstance(left, dict):
-        return left.keys() == right.keys() and all(same(v, right[k]) for k, v in left.items())
+        return left.keys() == right.keys() and all(_same(v, right[k]) for k, v in left.items())
     if isinstance(left, list):
-        return len(left) == len(right) and all(same(a, b) for a, b in zip(left, right))
+        return len(left) == len(right) and all(_same(a, b) for a, b in zip(left, right))
     return left == right
