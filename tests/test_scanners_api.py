@@ -7,9 +7,10 @@ from flask import Flask
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.qmnode import hub, registry, wire
-from src.core.qmnode.run import OWNED_ELSEWHERE
+from src.core.qmnode.run import OWNED_ELSEWHERE, ScannerRun
 from src.core.stop_order import StopOrder
 from src.ui.web import scanners_api
+from tests.test_qm_run import Links, real_registry
 
 BOARD = "012345abcdef"
 API = "/api/scanners/"
@@ -52,6 +53,7 @@ def test_state_is_cold_until_boards_are_requested(panel):
                                  "capabilities": ["wifi24"], "protocol": "1"}
     panel.registry.snapshot.return_value = [node]
     panel.registry.firmware_status.return_value = "current"
+    panel.run.preview = ScannerRun(panel.links, panel.registry, None).preview
     assert panel.client.post(API + "nodes", json={"action": "load"}).json["ok"]
     assert panel.client.get(API + "state").json["nodes"][0]["firmware_status"] == "current"
     options = {"country": "US", "bands": ["2.4"], "ble": False}
@@ -184,3 +186,23 @@ def test_a_run_another_page_owns_says_where_it_is_stopped(panel):
     assert (answer.status_code, answer.json) == (409, {"ok": False, "reason": OWNED_ELSEWHERE})
     assert "Drive" in OWNED_ELSEWHERE and "Evidence" in OWNED_ELSEWHERE
     panel.run.stop.assert_not_called()
+
+
+def test_the_plan_shown_is_the_one_the_next_start_sends(panel):
+    links, nodes = Links(), real_registry(BOARD)
+    scan = ScannerRun(links, nodes, None)
+    panel.ctx.service.side_effect = {"node_registry": nodes, "scanners": scan}.get
+    options = {"bands": ["2.4"], "country": "US", "ble": False}
+    for version in (1, 2):
+        shown = panel.client.post(API + "plan", json=options).json["plans"][BOARD]
+        started = panel.client.post(API + "run", json={"action": "start", **options}).json
+        assert shown["version"] == started["nodes"][BOARD]["version"] == version
+        assert shown["channels"] == list(scan.channels(BOARD))
+        assert panel.client.post(API + "run", json={"action": "stop"}).json["ok"]
+    # A run leaves this board out, and so does what is shown for it.
+    assert panel.client.post(API + "plan", json={**options, "bands": ["5"]}).json["plans"] == {}
+
+
+def test_a_plan_with_no_scanner_service_is_unavailable(panel):
+    panel.ctx.service.side_effect = {"node_registry": panel.registry}.get
+    assert panel.client.post(API + "plan", json={}).status_code == 503

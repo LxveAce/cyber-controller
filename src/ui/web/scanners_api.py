@@ -8,7 +8,7 @@ from flask import request, session
 from src.core import local_paths
 from src.core.field.codec import Page
 from src.core.field.files import LiveRing
-from src.core.qmnode import controls, planner, wire
+from src.core.qmnode import controls, wire
 from src.core.qmnode.link import OWNER
 from src.core.qmnode.run import OWNED_ELSEWHERE
 from src.integrations.quartermaster import firmware
@@ -217,10 +217,12 @@ def register(app, ctx):
             user=session.get("user"), confirmed=data.get("confirm", False), stopped=stopped))
 
     def preview(options):
-        nodes = [] if registry is None else [n.to_json() for n in registry.snapshot()]
-        if "nodes" in options:
-            nodes = [node for node in nodes if node["id"] in options["nodes"]]
-        plans = planner.plan(nodes, options["country"], options["bands"], options["ble"], {})
+        plans = {}
+        if registry is not None:
+            run = ctx.service("scanners")
+            if run is None:
+                return _unavailable()
+            plans = run.preview(options)
         return options | {"plans": {key: plan.to_json() for key, plan in plans.items()}}
 
     @app.route("/api/scanners/plan")
