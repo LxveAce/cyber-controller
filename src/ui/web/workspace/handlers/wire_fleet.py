@@ -2,7 +2,6 @@
 
 from flask import abort
 
-from src.core import safety
 from src.core.device_manager import PortState
 from src.core.port_arbitration import canonical_port
 
@@ -54,18 +53,12 @@ def _start(field, source, port, stopped):
     with source._lock:
         if source.status()["running"] or _connection_reason(field, port):
             abort(409)
-        if stopped():
-            abort(409, description=safety.STOPPED_FIRST.format("board feed"))
-        result = source.start(None, {"ports": [port]})
+        result = source.start(None, {"ports": [port]}, stopped=stopped)
+        if result.get("stopped"):
+            abort(409, description=result["reason"])
         if result.get("running"):
             if result["session_id"] is not None or tuple(result["ports"] or ()) != (port,):
                 abort(409)
-            # A start can take longer than STOP ALL waits, so it is not made under the gate, and
-            # asks again once it can be found: a press since then ends it. A survey asks for the
-            # gate before this lock, so asking for the gate here could hold up both for ever.
-            if stopped():
-                source.stop()
-                abort(409, description=safety.STOPPED_FIRST.format("board feed"))
             if _connection_reason(field, port):
                 source.stop()
                 abort(409)

@@ -5,7 +5,7 @@ import sys
 from contextlib import ExitStack, contextmanager, redirect_stderr
 from io import StringIO
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 from src.core.device_manager import DeviceManager
 from src.core.drive.board_feed import build
@@ -158,7 +158,7 @@ def test_only_current_authorized_input_can_reach_the_observer():
         assert result == json.loads(json.dumps(desk.source.status()))
         assert result["ports"] == ["USB-1"] and result["running"]
         assert post(desk, start).status_code == 409
-        desk.starts.assert_called_once_with(None, {"ports": ["USB-1"]})
+        desk.starts.assert_called_once_with(None, {"ports": ["USB-1"]}, stopped=ANY)
         invalid_reading(desk, "USB-1")
         assert post(desk, event).json["result"]["dropped"] == desk.source.status()["dropped"] == 1
 

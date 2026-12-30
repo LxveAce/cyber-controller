@@ -642,6 +642,87 @@ def test_a_page_does_not_wait_for_another_start_to_take_the_board_feed():
         assert at_once and asking.result(WAIT).status_code == 200
 
 
+@contextmanager
+def boards_asked(point):
+    """A page's start held up at *point*, and the calls that took the boards' reports."""
+    with fleet_rig.desktop() as d, ThreadPoolExecutor(2) as pool:
+        feed = d.field.ingestor.feed
+        event = fleet_rig.event_for(d)
+        row = fleet_rig.post(d, event).json["result"]["devices"][0]
+        event |= dict(id="inventory.passiveSelection", request={"device": row["id"]})
+        with patch.object(feed, "on", wraps=feed.on) as taken:
+            stall = point(d.field)
+            with stall.patch:
+                asking = pool.submit(fleet_rig.post, d, event)
+                assert stall.reached.wait(WAIT)
+                try:
+                    yield d, pool, asking, stall, taken, row
+                finally:
+                    stall.go.set()
+
+
+def test_a_board_feed_overtaken_as_it_looks_for_its_board_never_listens():
+    with boards_asked(looking) as (d, _, asking, stall, taken, _):
+        named = d.field.ask_to_stop()
+        stall.go.set()
+        answer = asking.result(WAIT)
+
+    refused(answer, safety.STOPPED_FIRST.format("board feed"))
+    assert named == [] and not taken.called and d.source._run is None
+
+
+def test_a_board_feed_that_stop_all_finds_as_it_begins_is_ended():
+    with boards_asked(lambda field: Stall(field.ingestor.feed, "on")) as (
+            d, _, asking, stall, _, _):
+        named = d.field.ask_to_stop()
+        stall.go.set()
+        answer = asking.result(WAIT)
+        settle(d.field)
+
+        assert named == ["boards"] and answer.status_code == 200
+        assert not d.source.running() and "drive road" not in [
+            reader.name for reader in d.field.ingestor.feed._readers]
+
+
+def test_a_board_feed_can_be_found_before_it_asks_for_stop_all():
+    with fleet_rig.desktop() as d:
+        found = []
+
+        said = d.source.start(None, {}, stopped=lambda: found.append(d.source.running()))
+
+        assert said["running"] and found == [True]
+        d.source.stop()
+
+
+def test_a_board_feed_that_cannot_listen_is_not_running():
+    with fleet_rig.desktop() as d:
+        d.source.start(None, {})
+        d.source.stop()
+        before = d.source._run
+
+        with (patch.object(d.field.ingestor.feed, "on", side_effect=RuntimeError),
+              pytest.raises(RuntimeError)):
+            d.source.start(None, {})
+
+        assert d.source._run is before and not d.source.running()
+
+
+def test_a_survey_in_the_gate_and_a_page_with_the_feeds_lock_both_return():
+    with boards_asked(looking) as (d, pool, asking, stall, _, row):
+        entered = threading.Event()
+
+        def survey():
+            with stop_gate.beginning(None):
+                entered.set()
+                return d.source.start("survey", {"ports": [row["port"]]})
+        surveying = pool.submit(survey)
+        assert entered.wait(WAIT)
+        stall.go.set()
+
+        assert asking.result(WAIT).status_code == 200
+        assert surveying.result(WAIT)["session_id"] is None
+
+
 # A hunt.
 
 @contextmanager
@@ -762,6 +843,12 @@ def worker(name):
     return lambda field: Stall(threading.Thread, "start", lambda thread: thread.name == name)
 
 
+def looking(field):
+    """The feed's own look for its boards. The page looks too, without the feed's lock."""
+    source = field.service("boards")
+    return Stall(source, "connected", lambda *_: source._lock._is_owned())
+
+
 #: The way in, where it stalls, and whether STOP ALL then finds the work begun. Otherwise the
 #: start is refused.
 STALLS = {
@@ -772,9 +859,12 @@ STALLS = {
     "the receiver's thread": ("aircraft source", worker("aircraft"), True),
     "the capture's thread": ("packet capture", worker("local-capture"), True),
     "the boards' reports": (
-        "board feed", lambda field: Stall(field.ingestor.feed, "on"), False),
+        "board feed", lambda field: Stall(field.ingestor.feed, "on"), True),
     "the reports of one port": (
-        "board feed, by its port", lambda field: Stall(field.ingestor.feed, "on"), False),
+        "board feed, by its port", lambda field: Stall(field.ingestor.feed, "on"), True),
+    "the boards connected": ("board feed", lambda field: looking(field), False),
+    "whether one port is connected": (
+        "board feed, by its port", lambda field: looking(field), False),
     "the older hunt's answer": (
         "hunt", lambda field: Stall(field.service("finder"), "read"), True),
     "the radios nearby": (

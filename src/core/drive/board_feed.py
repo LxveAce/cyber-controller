@@ -3,9 +3,11 @@
 from threading import Condition, Lock, RLock
 from time import monotonic
 
+from src.core import safety
 from src.core.field.codec import identifier, sequence
 from src.core.field.observation import Observation
 from src.core.observe.feed import AtClose, Heard
+from src.core.stop_order import Admission
 from src.protocols.dragon_detector import NAME as DRAGON
 from src.protocols.events import ApListed, ApSeen, BleReport, BleSeen, ClientSeen
 from src.protocols.quartermaster_node import NAME as QUARTERMASTER
@@ -60,7 +62,7 @@ def _observation(event: ApSeen | ClientSeen | BleSeen | BleReport, heard: Heard,
 
 
 class _Run:
-    def __init__(self, feed, hub, session_id, ports):
+    def __init__(self, hub, session_id, ports):
         self.hub = hub
         self.session_id = session_id
         self.ports = ports
@@ -73,9 +75,12 @@ class _Run:
         self.stopped = False
         self.lost = None
         self.unsettled = False
+        self.listening = None
+
+    def listen(self, feed) -> None:
         self.listening = feed.on(self.observe, ApSeen, ApListed, ClientSeen, BleSeen, BleReport,
                                  name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN,
-                                 ports=None if ports is None else frozenset(ports),
+                                 ports=None if self.ports is None else frozenset(self.ports),
                                  exclude_firmware=frozenset((DRAGON, QUARTERMASTER)),
                                  exclude_rogue=True)
 
@@ -168,14 +173,15 @@ class BoardSource:
                         running=False, session_id=None, dropped=0, ports=None,
                         lost=0, settling=False)
 
-    def start(self, session_id: str | None, request: dict) -> dict:
+    def start(self, session_id: str | None, request: dict, *,
+              stopped: Admission | None = None) -> dict:
         selected = selected_ports(request)
         with self._lock:
-            run = self._run
-            if run is not None and run.lost is None:
-                if run.stop_requests:
+            previous = self._run
+            if previous is not None and previous.lost is None:
+                if previous.stop_requests:
                     return dict(ok=False, reason=STILL_STOPPING)
-                return run.status(True)
+                return previous.status(True)
             if self._ingestor is not None:
                 started = None
                 if selected is not None:
@@ -183,7 +189,17 @@ class BoardSource:
                     started = tuple(port for port in selected if port in connected)
                     if not started:
                         return dict(ok=False, reason="None of the selected boards is available.")
-                self._run = _Run(self._ingestor.feed, self._hub, session_id, started)
+                run = self._run = _Run(self._hub, session_id, started)
+                try:
+                    # Asked once STOP ALL can find the run: a press then sees it, or is seen here.
+                    if stopped is not None and stopped():
+                        self._run = previous
+                        return dict(ok=False, stopped=True,
+                                    reason=safety.STOPPED_FIRST.format("board feed"))
+                    run.listen(self._ingestor.feed)
+                except BaseException:
+                    self._run = previous
+                    raise
             return self.status()
 
     def stop(self) -> dict:
