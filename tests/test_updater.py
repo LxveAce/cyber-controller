@@ -287,7 +287,16 @@ def test_latest_releases_makes_one_bounded_read(monkeypatch, latest_releases):
     assert made[0].requested == [updater.MAX_RELEASES_BYTES + 1], "bound plus one, single read"
 
 
-def test_latest_releases_accepts_a_valid_document_exactly_at_the_bound(monkeypatch, latest_releases):
+def test_latest_releases_stops_before_opening_at_the_deadline(monkeypatch, latest_releases):
+    made = _serve(monkeypatch, b"[]")
+    ticks = iter((10.0, 11.0))
+    monkeypatch.setattr(updater.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(updater.UpdaterOffline, match="release check timed out"):
+        latest_releases(timeout=1.0)
+    assert made == []
+
+
+def test_latest_releases_accepts_a_document_exactly_at_the_bound(monkeypatch, latest_releases):
     _serve(monkeypatch, _padded_list(updater.MAX_RELEASES_BYTES))
     assert latest_releases()[0]["tag_name"] == "1.0.0"
 
