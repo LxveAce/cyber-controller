@@ -24,13 +24,13 @@ _RE_IDENT = re.compile(r"ESP32-DIV\s+serial/\d", re.IGNORECASE)
 
 def _fields(rest: str, name: str = "") -> dict[str, str]:
     """The ``key=value`` words of a result line, where the field *name* holds what a nearby
-    network or device calls itself. A value is one word.
+    network or device calls itself. A value is one word, and a word with no key is no field.
 
     A key's first value holds, so nothing a name says replaces a field the board printed
     before it. A name can also hold words that read as the fields the board prints after it.
     The board's own come last, so of those the last value holds.
     """
-    pairs = [word.split("=", 1) for word in rest.split() if "=" in word]
+    pairs = [word.split("=", 1) for word in rest.split() if word.find("=") > 0]
     at = next((place for place, (key, _) in enumerate(pairs) if key == name), len(pairs))
     fields: dict[str, str] = {}
     for key, value in pairs[:at + 1] + pairs[:at:-1]:
@@ -88,7 +88,7 @@ class Esp32DivSerialProtocol(BaseProtocol):
         return "esp32-div-serial"
 
     def identify(self, line: str) -> bool:
-        return bool(_RE_IDENT.search(line.strip()))
+        return bool(_RE_IDENT.match(line.strip()))
 
     def parse_line(self, line: str) -> Event | ParsedEvent | None:
         line = line.strip()
@@ -96,7 +96,7 @@ class Esp32DivSerialProtocol(BaseProtocol):
             return None
 
         # The identity/status banner (also the poll-safe `status` reply).
-        if _RE_IDENT.search(line):
+        if _RE_IDENT.match(line):
             return self._rows.text(LineKind.STATUS, line, line)
 
         tag, _, rest = line.partition(" ")
