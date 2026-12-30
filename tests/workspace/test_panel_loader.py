@@ -1,5 +1,6 @@
 """What the loader is told about declared panels, and what stops the start."""
 
+import hashlib
 import re
 from dataclasses import replace
 
@@ -104,41 +105,37 @@ def test_a_panel_its_page_draws_is_not_listed(tmp_path):
     assert module == page()
 
 
-# A script may ask for a described list again after it changed what the list shows. Only that call may
-# name the command, as a step of the function that made the change: a control there would be a second form.
+# A script may ask for a described list again after it changed what the list shows. The function that
+# does so is held whole, by its digest, because one word before the call makes it a button's. After
+# an edit there, see that the call is still a step of the function itself, then put the new digest.
 REREADS = {
-    ("pages/operate/macros.js", "macros.list"): ("    async function save(id) {\n", """
-      state.emit({type: "invoke", command: {id: "macros.list", request: {sift: null},
-        documentId: state.documentId, revision: state.revision,
-        registryRevision: state.registry.revision}});
-"""),
+    ("pages/operate/macros.js", "macros.list"): (
+        "    }\n\n    async function save(id) {\n",
+        "08882fe65e700887a6a2060b6a9591cb5649b337fc1928d61bc60ba9a465e28d"),
     ("pages/operate/macros/wire-macros.js", "macros.runs"): (
-        "    const start = () => run(async () => {\n", """
-      if (!context.registry.reason(RUNS, context)) context.invoke(RUNS, {});
-"""),
+        "    });\n\n    const start = () => run(async () => {\n",
+        "7103c720ca76efa329e4e04f591b206cd3f9fe20109fd0cd35ee3feec586c297"),
 }
 
 
-def without_reread(path, id, text):
-    opening, call = REREADS.get((path, id), (None, None))
-    if opening is None or text.count(opening) != 1:
-        return text
-    before, rest = text.split(opening)
-    body, end, after = rest.partition("\n    }")
-    steps, found, later = (body + "\n").partition(call)
-    # An open brace before the call puts it in a handler or a branch, not among the function's steps.
-    if not found or steps.count("{") != steps.count("}"):
-        return text
-    text = before + opening + steps + "\n" + later + end[1:] + after
-    # The name the call used goes with it, unless something else in the script uses that name too.
-    for line, name in re.findall(rf'(const (\w+) = "{re.escape(id)}";)', text):
-        if len(re.findall(rf"\b{name}\b", text)) == 1:
-            text = text.replace(line, "")
-    return text
+def rereading(path, id, text):
+    """The whole function that may ask again, from the end of the one before it."""
+    opening, _ = REREADS[path, id]
+    assert text.count(opening) == 1, f"{path}: the function that asks for {id} again has moved"
+    start = text.index(opening)
+    end = text.index("\n    }", start + len(opening)) + 1
+    return text[start:text.index("\n", end) + 1]
 
 
 def names(path, id, text):
-    text = without_reread(path, id, text)
+    if (path, id) in REREADS:
+        held = rereading(path, id, text)
+        if hashlib.sha256(held.encode()).hexdigest() == REREADS[path, id][1]:
+            text = text.replace(held, "")
+            # The name the call used goes with it, unless the script uses that name elsewhere too.
+            for line, name in re.findall(rf'(const (\w+) = "{re.escape(id)}";)', text):
+                if len(re.findall(rf"\b{name}\b", text)) == 1:
+                    text = text.replace(line, "")
     return f'"{id}"' in text or f"'{id}'" in text
 
 
@@ -157,22 +154,33 @@ def test_no_command_has_a_described_panel_and_a_form_in_its_page_s_own_script():
     assert twice == []
 
 
-@pytest.mark.parametrize(("path", "id"), REREADS)
-def test_a_button_is_no_reread(path, id):
+@pytest.mark.parametrize(("path", "id", "call"), [
+    ("pages/operate/macros.js", "macros.list", """\
+      state.emit({type: "invoke", command: {id: "macros.list", request: {sift: null},
+        documentId: state.documentId, revision: state.revision,
+        registryRevision: state.registry.revision}});
+"""),
+    ("pages/operate/macros/wire-macros.js", "macros.runs", """\
+      if (!context.registry.reason(RUNS, context)) context.invoke(RUNS, {});
+"""),
+])
+def test_a_button_is_no_reread(path, id, call):
     text = (routes.ROOT / path).read_text(encoding="utf-8")
-    opening, call = REREADS[path, id]
-    assert text.count(call) == 1
     assert not names(path, id, text)
-    ask = call.strip()
-    wired = f'\n      press(acts, "Reload", () => {{ {ask} }});\n'
-    spread = f'\n      press(acts, "Reload", () => {{\n  {call[1:]}      }});\n'
-    flat = f'\n      press(acts, "Reload", () => {{{call}      }});\n'
-    for button in (wired, spread, flat):
+    assert rereading(path, id, text).count(call) == 1
+    buttons = [
+        f'      press(acts, "Reload", () => {{ {call.strip()} }});\n',
+        f'      press(acts, "Reload", () => {{\n{call}      }});\n',
+        f"      reload.onclick = () =>\n{call}",
+        f"      reload.onclick = () => {call.lstrip()}",
+        f'      reload.addEventListener("click", () =>\n{call.rstrip()[:-1]});\n',
+    ]
+    opening, _ = REREADS[path, id]
+    for button in buttons:
         assert names(path, id, text.replace(call, button))
-        assert names(path, id, text.replace(call, call + button[1:]))
-    # The same call in the handler of a button outside that function.
-    moved = text.replace(call, "\n").replace(opening, wired[1:] + opening)
-    assert names(path, id, moved)
+        assert names(path, id, text.replace(call, call + button))
+        # Outside the function, which stays as it is.
+        assert names(path, id, text.replace(opening, button + opening))
 
 
 def test_place_before_existing_or_declared_panel(tmp_path):
