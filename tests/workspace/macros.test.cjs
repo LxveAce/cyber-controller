@@ -51,12 +51,13 @@ test("a saved macro opens, changes and is saved, and the list follows", async t 
     return words;
   };
   const shoot = async name => {
-    if (!process.env.CC_PICTURES) return;
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({width, height: 900});
-      await page.screenshot({path: join(process.env.CC_PICTURES, `${name}-${width}.png`), fullPage: true});
+    if (process.env.CC_PICTURES) {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({width, height: 900});
+        await page.screenshot({path: join(process.env.CC_PICTURES, `${name}-${width}.png`), fullPage: true});
+      }
+      await page.setViewportSize({width: 1280, height: 900});
     }
-    await page.setViewportSize({width: 1280, height: 900});
   };
 
   await row("AP scan").getByRole("button", {name: "Open"}).tap();

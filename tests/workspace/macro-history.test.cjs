@@ -34,12 +34,13 @@ async function desk(t, path = MACROS) {
 }
 
 async function shoot(page, name) {
-  if (!process.env.CC_PICTURES) return;
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({width, height: 900});
-    await page.screenshot({path: join(process.env.CC_PICTURES, `${name}-${width}.png`), fullPage: true});
+  if (process.env.CC_PICTURES) {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({width, height: 900});
+      await page.screenshot({path: join(process.env.CC_PICTURES, `${name}-${width}.png`), fullPage: true});
+    }
+    await page.setViewportSize({width: 1280, height: 900});
   }
-  await page.setViewportSize({width: 1280, height: 900});
 }
 
 async function until(check) {
