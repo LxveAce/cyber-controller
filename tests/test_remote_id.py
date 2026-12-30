@@ -72,12 +72,27 @@ def test_null_basic_id_leaves_the_mac_as_the_label():
 
 def test_nan_latitude_cannot_supply_a_fix():
     line = '{"mac":"aa:bb:cc:dd:ee:ff", "drone_lat":NaN, "drone_long":12.5}'
-    assert parse_detection_json(line) is None
+    d = parse_detection_json(line)
+    assert d is not None
+    assert d.has_drone_location is False
+    assert (d.drone_lat, d.drone_long) == (0.0, 0.0)
 
 
 @pytest.mark.parametrize("field", ["drone_lat", "drone_long", "pilot_lat", "pilot_long"])
-def test_nonfinite_coordinates_reject_parsed_reports(field):
-    assert detection_from_fields({"mac": "aa:bb:cc:dd:ee:ff", field: "1e999"}) is None
+def test_nonfinite_coordinate_clears_only_its_own_position(field):
+    fields = dict(mac="aa:bb:cc:dd:ee:ff", drone_lat=1.5, drone_long=12.5,
+                  pilot_lat=23.5, pilot_long=45.5)
+    fields[field] = "1e999"
+    d = detection_from_fields(fields)
+    assert d is not None
+    if field.startswith("drone_"):
+        assert not d.has_drone_location and d.has_pilot_location
+        assert (d.drone_lat, d.drone_long) == (0.0, 0.0)
+        assert (d.pilot_lat, d.pilot_long) == (23.5, 45.5)
+    else:
+        assert not d.has_pilot_location and d.has_drone_location
+        assert (d.pilot_lat, d.pilot_long) == (0.0, 0.0)
+        assert (d.drone_lat, d.drone_long) == (1.5, 12.5)
 
 
 def test_unset_coordinates_report_no_location():
