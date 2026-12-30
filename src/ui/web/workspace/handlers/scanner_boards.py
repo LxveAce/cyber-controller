@@ -217,7 +217,7 @@ def _review(call, request):
 
 def _answer(result, message):
     if result.get("state") == "unsent":
-        raise Refused("conflict", "The request was not sent. Check the link.")
+        raise Refused("conflict", result.get("detail") or "The request was not sent. Check the link.")
     if result.get("state") in ("waiting", "unanswered"):
         raise Uncertain("No answer. Check the board and hub before trying again.")
     if not result["ok"]:
@@ -233,7 +233,7 @@ def _answer(result, message):
 def make(call, request: Make) -> Status:
     state, port = _checked(call, request)
     try:
-        result = state.service.make(port, confirmed=True, user=call.user)
+        result = state.service.make(port, confirmed=True, user=call.user, stopped=call.stopped)
     except ValueError as error:
         raise Uncertain("Check the board. The hub could not be saved here.") from error
     return _answer(result, f"{request.id} is the hub.")
@@ -250,7 +250,8 @@ def unpair(call, request: Board) -> Status:
               context=DOCUMENT, subjects=_subjects, review=_review)
 def pair(call, request: Pair) -> Status:
     state, _ = _checked(call, request)
-    return _answer(state.service.pair(60, confirmed=True, user=call.user), "Pairing opened for 60 seconds.")
+    return _answer(state.service.pair(60, confirmed=True, user=call.user, stopped=call.stopped),
+                   "Pairing opened for 60 seconds.")
 
 
 @radio.action("scanners.close-pairing", TX, label="Close pairing", menu_path=(*MENU, "Close pairing"),
@@ -264,7 +265,7 @@ def close_pairing(call, request: Pair) -> Status:
               context=DOCUMENT, subjects=_subjects, review=_review)
 def admit(call, request: Member) -> Status:
     state, _ = _checked(call, request)
-    return _answer(state.service.admit(request.id, confirmed=True, user=call.user),
+    return _answer(state.service.admit(request.id, confirmed=True, user=call.user, stopped=call.stopped),
                    "The hub accepted the request. Check the member list for the board.")
 
 
@@ -272,7 +273,8 @@ def admit(call, request: Member) -> Status:
               context=DOCUMENT, subjects=_subjects, review=_review)
 def check(call, request: Member) -> Status:
     state, _ = _checked(call, request)
-    return _answer(state.service.to(request.id, "HELLO", confirmed=True, user=call.user),
+    return _answer(state.service.to(request.id, "HELLO", confirmed=True, user=call.user,
+                                    stopped=call.stopped),
                    "The board answered.")
 
 

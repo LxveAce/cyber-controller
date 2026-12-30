@@ -7,16 +7,15 @@ import secrets
 import time
 from threading import RLock
 
-from src.core.device_manager import Origin
 from src.core import safety
+from src.core.device_manager import Origin
 from src.core.field.node import HubMember
 from src.core.node_provision import VaultLockedError
 from src.core.qmnode import wire
-from src.core.qmnode.link import ANSWER_S
-from src.core.qmnode.link import RELAYED_COMMANDS
+from src.core.qmnode.link import ANSWER_S, RELAYED_COMMANDS
 from src.core.qmnode.partners import FORMATS, Partners
+from src.core.stop_order import Admission
 from src.protocols.quartermaster_node import NAME
-
 
 _ID = re.compile(r"[0-9a-f]{12}\Z")
 _NOTE = "boards in a hub talk to each other by radio"
@@ -139,7 +138,8 @@ class Hub:
         except Exception:
             pass
 
-    def make(self, port, *, confirmed=False, user: str | None = None):
+    def make(self, port, *, confirmed=False, user: str | None = None,
+             stopped: Admission | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         if self._links is None:
@@ -163,7 +163,7 @@ class Hub:
                 vault.set("qm_hub_keys", {**keys, node_id: key})
         except VaultLockedError:
             return {"ok": False, "reason": _LOCKED}
-        ticket = self._links.send(node_id, "HUB", "6", key, origin=Origin.PERSON)
+        ticket = self._links.send(node_id, "HUB", "6", key, origin=Origin.PERSON, stopped=stopped)
         result = self._result(ticket)
         if result["ok"]:
             with self._lock:
@@ -178,7 +178,8 @@ class Hub:
         self._record("hub_make", result["state"], node_id=node_id, user=user)
         return result
 
-    def pair(self, seconds=60, *, confirmed=False, user: str | None = None):
+    def pair(self, seconds=60, *, confirmed=False, user: str | None = None,
+             stopped: Admission | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         if type(seconds) is not int or not 0 <= seconds <= 600:
@@ -189,11 +190,14 @@ class Hub:
             return {"ok": False, "reason": _LOCKED}
         if self._hub_reach() is None:
             return {"ok": False, "reason": "No ready hub is connected."}
-        result = self._result(self._links.send(self._hub_id, "PAIR", str(seconds), origin=Origin.PERSON))
+        # No seconds closes the pairing, which no stop holds back.
+        result = self._result(self._links.send(self._hub_id, "PAIR", str(seconds), origin=Origin.PERSON,
+                                               stopped=stopped if seconds else None))
         self._record("hub_pair_close" if seconds == 0 else "hub_pair", result["state"], user=user)
         return result
 
-    def admit(self, node_id, *, confirmed=False, user: str | None = None):
+    def admit(self, node_id, *, confirmed=False, user: str | None = None,
+              stopped: Admission | None = None):
         if (question := self._confirm(confirmed)) is not None:
             return question
         with self._lock:
@@ -202,7 +206,8 @@ class Hub:
                 return {"ok": False, "reason": "A fresh pairing request is required."}
         if self._hub_reach() is None:
             return {"ok": False, "reason": "No ready hub is connected."}
-        result = self._result(self._links.send(self._hub_id, "ADMIT", node_id, origin=Origin.PERSON))
+        result = self._result(self._links.send(self._hub_id, "ADMIT", node_id, origin=Origin.PERSON,
+                                               stopped=stopped))
         if result["ok"]:
             with self._lock:
                 self._accepted.add(node_id)
@@ -247,7 +252,8 @@ class Hub:
         self._record("hub_unpair", result["state"], node_id=node_id, user=user)
         return result
 
-    def to(self, child_id, command, *args, confirmed=False, user: str | None = None):
+    def to(self, child_id, command, *args, confirmed=False, user: str | None = None,
+           stopped: Admission | None = None):
         if command not in RELAYED_COMMANDS:
             return {"ok": False, "reason": "The hub does not pass that command on."}
         danger = safety.command_danger("#" + command, NAME)
@@ -260,7 +266,8 @@ class Hub:
         if (self._hub_reach() is None or child_id not in self._reported
                 or not any(node.id == child_id and node.saved for node in self._registry().saved())):
             return {"ok": False, "reason": "The child is not admitted by a ready hub."}
-        result = self._result(self._links.send(child_id, command, *args, origin=Origin.PERSON))
+        result = self._result(self._links.send(child_id, command, *args, origin=Origin.PERSON,
+                                               stopped=stopped))
         self._record("hub_relay", result["state"], node_id=child_id, user=user)
         return result
 

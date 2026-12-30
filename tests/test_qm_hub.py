@@ -46,7 +46,7 @@ class Links:
             return None
         return {"port": "COM1", "via": "" if node_id in self.direct else HUB, "state": "ready"}
 
-    def send(self, node_id, command, *args, origin):
+    def send(self, node_id, command, *args, origin, stopped=None):
         self.calls.append((node_id, command, args, origin))
         return self.reply
 

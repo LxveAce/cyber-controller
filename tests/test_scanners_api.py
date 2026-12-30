@@ -148,7 +148,8 @@ def test_hub_controls_use_the_signed_in_user(panel, action, method, args):
     data = {"action": action, "port": "COM5", "seconds": 0, "id": BOARD,
             "confirm": True, "user": "other"}
     assert panel.client.post(API + "hub", json=data).json["ok"]
-    control.assert_called_once_with(*args, confirmed=True, user="operator")
+    held = {} if action in ("forget", "unpair") else {"stopped": ANY}
+    control.assert_called_once_with(*args, confirmed=True, user="operator", **held)
 
 
 def test_events_advance_only_over_the_returned_rows(panel):

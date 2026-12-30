@@ -329,7 +329,7 @@ def _control_review(call, request):
 def _control(call, request, action):
     links, _ = _control_target(call, request)
     result = controls.request_control(links, request.id, action, {}, user=call.user,
-                                      confirmed=action != "stop")
+                                      confirmed=action != "stop", stopped=call.stopped)
     if result["state"] in ("waiting", "unanswered"):
         raise Uncertain("No answer from the board. Check the log before trying again.")
     if not result["ok"]:
@@ -542,7 +542,7 @@ def light(call, request: Light) -> Status:
     nodes, node = _checked(call, request)
     value = registry._light(request.light, node.board)
     result = controls.request_control(_service(call, "qm_links"), node.id, "light", value,
-                                      confirmed=True, user=call.user)
+                                      confirmed=True, user=call.user, stopped=call.stopped)
     if result["state"] in ("waiting", "unanswered"):
         raise Uncertain("State unknown. Check the log before trying again.")
     if result["state"] != "ok":

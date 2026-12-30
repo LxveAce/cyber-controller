@@ -19,17 +19,29 @@ import pytest
 pytest.importorskip("flask")
 
 
+from concurrent.futures import ThreadPoolExecutor
+
 from src.core import safety, stop_gate
+from src.core.qmnode import link
 from src.core.qmnode.run import ScannerRun
+from src.core.stop_order import Admission
 from src.ui.web.workspace.kit import envelope
-from tests.test_qm_link import BOARD
+from tests.test_qm_link import BOARD, CHILD
 from tests.test_qm_run import Links, Ticket, real_registry
 from tests.test_stop_all_app_work import settle
-from tests.test_stop_before_the_body import WAIT, Sender
+from tests.test_stop_before_the_body import INTENT, WAIT, Sender, soon
 from tests.test_web_locked_gate import gate, wrong, ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace.bench import INVOKE, Bench
-from tests.workspace.test_scanner_nodes import opened, rig  # noqa: F401
+from tests.workspace.scanner_shell import told
+from tests.workspace.test_scanner_nodes import (  # noqa: F401
+    fleet,
+    make_hub,
+    opened,
+    page,
+    radio,
+    rig,
+)
 
 
 class Known(Sender):
@@ -187,6 +199,183 @@ def test_a_run_stopped_before_its_worker_says_that_it_did_not_start():
     assert (said["ok"], said["reason"]) == (False, "Stopped while the boards were being started.")
     assert not said["running"] and run._worker is None
     assert [command for _, command, _, _ in links.calls] == ["PLAN", "START", "STOP"]
+
+
+# A command for one scanner board or its hub.
+
+OVERTAKEN = safety.STOPPED_FIRST.format("command")
+CONTROL, HUB = f"/api/scanners/nodes/{BOARD}/control", "/api/scanners/hub"
+
+
+def on_board(name):
+    return lambda boards: pressed(page(boards), fleet(boards, BOARD)["detail"][name])
+
+
+def light(boards):
+    return pressed(page(boards), "scanners.light", id=BOARD, light="none")
+
+
+def on_hub(name):
+    return lambda boards: pressed(page(boards), radio(page(boards))[name])
+
+
+def on_wired(name):
+    return lambda boards: pressed(page(boards), radio(page(boards))["wired"][0][name])
+
+
+def on_member(name):
+    return lambda boards: pressed(page(boards), radio(page(boards))["members"][0][name])
+
+
+def asked(path, **fields):
+    return lambda boards: (path, fields, {})
+
+
+def nothing(boards):
+    pass
+
+
+def request_to_join(boards):
+    told(boards, "request")
+
+
+def member(boards):
+    told(boards, "duplicate")
+    told(boards, "member")
+    boards.devices["COM7"].refuses.clear()
+
+
+#: Each command that begins something: what the hub hears first, the request, the line it writes.
+BEGINS = {
+    "identify": (nothing, asked(CONTROL, action="identify"), "IDENT"),
+    "identify, page": (nothing, on_board("identify"), "IDENT"),
+    "light": (nothing, asked(CONTROL, action="light", args={"kind": "none"}, confirm=True), "LED"),
+    "light, page": (nothing, light, "LED"),
+    "make": (nothing, asked(HUB, action="make", port="COM7", confirm=True), "HUB"),
+    "make, page": (lambda boards: boards.field.service("qm_hub")._clear_hub(), on_wired("make"),
+                   "HUB"),
+    "pair": (nothing, asked(HUB, action="pair", seconds=60, confirm=True), "PAIR"),
+    "pair, page": (nothing, on_hub("pair"), "PAIR"),
+    "admit": (request_to_join, asked(HUB, action="admit", id=CHILD, confirm=True), "ADMIT"),
+    "admit, page": (request_to_join, on_member("admit"), "ADMIT"),
+    "check": (member, asked(HUB, action="hello", id=CHILD, confirm=True), "TO"),
+    "check, page": (member, on_member("check"), "TO"),
+}
+#: Each command that ends something, or changes what runs already.
+ENDS = {
+    "stop": (nothing, asked(CONTROL, action="stop"), "STOP"),
+    "stop, page": (nothing, lambda boards: pressed(page(boards), "scanners.stop", reviewed=False,
+                                                   id=BOARD), "STOP"),
+    "restart": (nothing, asked(CONTROL, action="restart", confirm=True), "REBOOT"),
+    "restart, page": (nothing, on_board("restart"), "REBOOT"),
+    "forget": (member, asked(HUB, action="forget", id=CHILD, confirm=True), "FORGET"),
+    "forget, page": (member, on_member("forget"), "FORGET"),
+    "unpair": (nothing, asked(HUB, action="unpair", id=BOARD, confirm=True), "UNPAIR"),
+    "unpair, page": (nothing, on_wired("unpair"), "UNPAIR"),
+    "close pairing": (nothing, asked(HUB, action="pair", seconds=0, confirm=True), "PAIR"),
+    "close pairing, page": (nothing, on_hub("closePairing"), "PAIR"),
+}
+
+
+@pytest.fixture
+def boards(rig):  # noqa: F811
+    make_hub(rig)
+    return rig
+
+
+class BoardStop(Sender):
+    """Sends a request during whose body a stop for one board is pressed."""
+    port = "COM7"
+
+    def _stop_all(self):
+        self.answers.append(self.other.post(
+            INTENT, json={"verb": "stop_all", "ports": [self.port]}, headers=self.headers))
+
+
+def command(boards, row, *, stopped, sender=Sender):
+    """Send the command of *row*. Gives its answer and the lines of its kind it wrote."""
+    hears, request, line = row
+    hears(boards)
+    path, fields, headers = request(boards)
+    before = len(sent(boards, line))
+    answer = sender(boards.app, boards.client)(path, fields, stopped=stopped, headers=headers)
+    return answer, sent(boards, line)[before:]
+
+
+@pytest.mark.parametrize("row", BEGINS.values(), ids=BEGINS)
+def test_a_command_whose_body_arrives_during_stop_all_is_not_written(boards, row):
+    answer, lines = command(boards, row, stopped=True)
+
+    refused(answer, OVERTAKEN)
+    assert lines == []
+    assert answer.json.get("state", "unsent") == "unsent"
+
+    again, lines = command(boards, row, stopped=False)
+    assert again.status_code == 200, again.json
+    assert len(lines) == 1
+
+
+@pytest.mark.parametrize("row", BEGINS.values(), ids=BEGINS)
+def test_only_the_ask_before_the_write_holds_a_command_back(boards, row):
+    with patch.object(Admission, "refusal", lambda self, port, what: ""):
+        answer, lines = command(boards, row, stopped=True)
+
+    assert answer.status_code == 200, answer.json
+    assert len(lines) == 1
+
+
+@pytest.mark.parametrize("row", ENDS.values(), ids=ENDS)
+def test_a_command_that_ends_something_is_written_after_stop_all(boards, row):
+    answer, lines = command(boards, row, stopped=True)
+
+    assert answer.status_code == 200, answer.json
+    assert len(lines) == 1
+
+
+@pytest.mark.parametrize("name", ["identify", "check"])
+def test_a_stop_for_the_port_holds_the_command_and_one_for_another_port_does_not(boards, name):
+    boards.attach("COM8", "0a0b0c0d0e10")
+
+    answer, lines = command(boards, BEGINS[name], stopped=True, sender=BoardStop)
+    # The board behind the hub is reached by the hub's port.
+    refused(answer, safety.STOPPED_BOARD.format("COM7", "command"))
+    assert lines == []
+
+    with patch.object(BoardStop, "port", "COM8"):
+        answer, lines = command(boards, BEGINS[name], stopped=True, sender=BoardStop)
+    assert answer.status_code == 200, answer.json
+    assert len(lines) == 1
+
+
+@pytest.mark.parametrize("name", ["pair", "pair, page"])
+def test_a_command_that_waits_for_its_port_when_stop_all_comes_reads_unsent(boards, name):
+    path, fields, headers = BEGINS[name][1](boards)
+    held, free = threading.Event(), threading.Event()
+
+    def run():
+        with boards.dm.hold("COM7", boards.dm.bind("COM7")):
+            held.set()
+            assert free.wait(WAIT)
+
+    with ThreadPoolExecutor(3) as pool:
+        running = pool.submit(run)
+        assert held.wait(WAIT)
+        try:
+            asking = pool.submit(Sender(boards.app, boards.client), path, fields, stopped=False,
+                                 headers=headers)
+            soon(lambda: boards.links._links["COM7"].waiting or asking.done())
+            ticket, = boards.links._links["COM7"].waiting
+            stopping = pool.submit(Sender(boards.app, boards.client)._stop_all)
+            soon(lambda: ticket.done)
+        finally:
+            free.set()
+        running.result(WAIT)
+        stopping.result(WAIT)
+        answer = asking.result(WAIT)
+
+    refused(answer, OVERTAKEN)
+    assert (ticket.state, ticket.detail) == ("unsent", OVERTAKEN)
+    assert sent(boards, "PAIR") == [] and link.NOT_ANSWERED not in answer.get_data(as_text=True)
 
 
 # Every door above.

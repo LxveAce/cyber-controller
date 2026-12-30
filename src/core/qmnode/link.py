@@ -30,6 +30,7 @@ from src.core.port_arbitration import (
 )
 from src.core.qmnode import wire
 from src.core.serial_handler import PortInUse, SerialConnection
+from src.core.stop_order import Admission
 from src.protocols import resolve_protocol_name
 from src.protocols.quartermaster_node import HELLO, NAME, command_line, is_hello
 
@@ -119,6 +120,12 @@ class Ticket:
         if not self.done:
             self.state, self.detail, self.answered_at = state, detail, at
             self._settled.set()
+        return self
+
+    def _never_written(self, why: str) -> Ticket:
+        """The line did not go. A wait that was cancelled before that called it unanswered."""
+        self.state, self.detail, self.answered_at = "unsent", why, None
+        self._settled.set()
         return self
 
 
@@ -513,13 +520,15 @@ class QmLinks:
             log.warning("A scanner link act could not be recorded")
 
     def send(self, node_id: str, command: str, *args: Any, origin: Origin,
-             before_write: BeforeWrite | None = None) -> Ticket:
+             before_write: BeforeWrite | None = None, stopped: Admission | None = None) -> Ticket:
         """Send *command* to the board *node_id* and give the ticket its answer settles.
 
         A board on its own port gets the line as it is. A board its hub reaches by radio gets it
         through the hub's ``TO``, and takes only :data:`RELAYED_COMMANDS`. A board answers by a
         command's name alone, so answers are matched to tickets in the order of sending.
         *before_write* is asked right before the write and may refuse it (``DeviceManager.send``).
+        *stopped* is the place of the request that asked: a stop since then, for every board or
+        for the port the line goes to, refuses the write.
         Nothing is recorded here, and no argument is kept: the caller that knows who asked
         records the act by its name.
         """
@@ -529,6 +538,8 @@ class QmLinks:
         if route is None:
             return Ticket(node_id, name)._settle("unsent", NO_ROUTE)
         link, relayed = route
+        if stopped is not None:
+            before_write = stopped.before_write(link.port, before_write)
         ticket = Ticket(node_id, name, port=link.port, via=link.node_id if relayed else "",
                         sent_at=self._wall(), asked=self._clock())
         if relayed and name not in RELAYED_COMMANDS:
@@ -543,7 +554,7 @@ class QmLinks:
         if not went:
             with self._lock:
                 link.waiting = [other for other in link.waiting if other is not ticket]
-            return ticket._settle("unsent", words)
+            return ticket._never_written(words)
         with self._lock:
             if words and not ticket.done:
                 ticket.detail = words

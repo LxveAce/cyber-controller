@@ -200,18 +200,20 @@ def register(app, ctx):
             return _invalid(str(error))
         return {"ok": True}
 
+    field_wiring.admitted_on_arrival(app, "scanners_control", "stopped", ctx.admit)
+
     @app.route("/api/scanners/nodes/<node_id>/control", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_body
-    def scanners_control(data, node_id):
+    def scanners_control(data, node_id, *, stopped=field_wiring.not_admitted):
         if data.get("action") != "stop" and (refused := gate_api.refusal()):
             return refused
         if links is None:
             return _unavailable()
         return _result(controls.request_control(
             links, node_id, data.get("action"), data.get("args", {}),
-            user=session.get("user"), confirmed=data.get("confirm", False)))
+            user=session.get("user"), confirmed=data.get("confirm", False), stopped=stopped))
 
     def preview(options):
         nodes = [] if registry is None else [n.to_json() for n in registry.snapshot()]
@@ -278,11 +280,13 @@ def register(app, ctx):
                 "members": [member.to_json() for member in hub.members()],
                 "discrepancies": hub.discrepancies()}
 
+    field_wiring.admitted_on_arrival(app, "scanners_hub_control", "stopped", ctx.admit)
+
     @app.route("/api/scanners/hub", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_body
-    def scanners_hub_control(data):
+    def scanners_hub_control(data, *, stopped=field_wiring.not_admitted):
         if load_registry() is None:
             return _unavailable()
         hub = ctx.service("qm_hub")
@@ -292,15 +296,18 @@ def register(app, ctx):
         confirmed = data.get("confirm", False)
         user = session.get("user")
         if action == "make":
-            return _result(hub.make(data.get("port"), confirmed=confirmed, user=user))
+            return _result(hub.make(data.get("port"), confirmed=confirmed, user=user, stopped=stopped))
         if action == "pair":
-            return _result(hub.pair(data.get("seconds", 60), confirmed=confirmed, user=user))
+            return _result(hub.pair(data.get("seconds", 60), confirmed=confirmed, user=user,
+                                    stopped=stopped))
         key = data.get("id")
         if not isinstance(key, str):
             return _invalid("Choose a board.")
         if action == "hello":
-            return _result(hub.to(key, "HELLO", confirmed=confirmed, user=user))
-        actions = {"admit": hub.admit, "forget": hub.forget, "unpair": hub.unpair}
+            return _result(hub.to(key, "HELLO", confirmed=confirmed, user=user, stopped=stopped))
+        if action == "admit":
+            return _result(hub.admit(key, confirmed=confirmed, user=user, stopped=stopped))
+        actions = {"forget": hub.forget, "unpair": hub.unpair}
         if not isinstance(action, str) or action not in actions:
             return _invalid("Choose a hub action.")
         return _result(actions[action](key, confirmed=confirmed, user=user))

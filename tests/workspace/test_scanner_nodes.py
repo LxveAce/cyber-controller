@@ -493,7 +493,7 @@ def test_radio_hub_refused_and_lost_answers(rig):
     desk = page(rig)
     pair = radio(desk)["pair"]
     with patch.object(rig.dm, "send_text", side_effect=ValueError("unwritten")):
-        assert "not sent" in desk.send(pair).reason
+        assert desk.send(pair).reason == "The line was not written."
     board.refuses["PAIR"] = "role"
     assert desk.send(pair).state == "refused"
     board.silent = True

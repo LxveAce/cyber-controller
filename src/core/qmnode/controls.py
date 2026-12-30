@@ -12,6 +12,7 @@ from typing import Any
 from src.core import safety
 from src.core.device_manager import Origin
 from src.core.qmnode.link import ANSWER_S, NO_ROUTE, NOT_ANSWERED
+from src.core.stop_order import Admission
 from src.protocols.quartermaster_node import NAME
 
 ACTIONS = ("identify", "light", "stop", "restart")
@@ -74,7 +75,7 @@ def _arguments(action: str, args: Any) -> tuple[str, ...]:
 
 
 def request_control(links, node_id: str, action: str, args: Any, *, user: str,
-                    confirmed: bool) -> dict:
+                    confirmed: bool, stopped: Admission | None = None) -> dict:
     """Do *action* (one of :data:`ACTIONS`) on the board *node_id* for *user*, and say how the
     board answered.
 
@@ -88,6 +89,9 @@ def request_control(links, node_id: str, action: str, args: Any, *, user: str,
     board's word) and ``outcome`` (a sentence for the person). When the safety layer labels the
     command, or a restart would end a sweep, and *confirmed* is false, nothing is sent and the
     answer is ``error: "confirm_required"`` with ``level``, ``reasons`` and ``notes``.
+
+    *stopped* is the place of the request that asked. A stop that came since keeps ``identify``
+    and ``light`` from the board, never ``stop`` or ``restart``, which end what runs.
     """
     answer = {"ok": False, "action": action, "node_id": node_id}
     if action not in ACTIONS:
@@ -110,7 +114,8 @@ def request_control(links, node_id: str, action: str, args: Any, *, user: str,
         return answer | {"error": "confirm_required", "level": danger or "notice",
                          "reasons": reasons, "notes": []}
 
-    ticket = links.send(node_id, command, *given, origin=Origin.PERSON)
+    ticket = links.send(node_id, command, *given, origin=Origin.PERSON,
+                        stopped=stopped if action in ("identify", "light") else None)
     state = ticket.wait(ANSWER_S)
     if state == "ok":
         outcome = _DONE[action].format(detail=ticket.detail)
