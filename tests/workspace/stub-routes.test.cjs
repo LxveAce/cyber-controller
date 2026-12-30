@@ -201,7 +201,6 @@ test("workspace navigation replaces fixture-only pages", async t => {
   }
   const views = [
     ["Graph", "analyze/graph", "hunt", "hunt-graph"],
-    ["Followers", "analyze/followers", "hunt", "hunt-tail"],
     ["Recovery", "analyze/recovery", "crack"],
     ["Targets", "scan/targets", "hunt", "hunt-targets"],
     ["Rules", "operate/rules", "device", "xcomm-rules"],

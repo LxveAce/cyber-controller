@@ -16,7 +16,6 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
         client, _ = sign_in(app)
         boot = bootstrap(client)[1]
         expected = {
-            "followers": "hunt",
             "graph": "hunt",
             "recovery": "crack",
             "targets": "hunt",

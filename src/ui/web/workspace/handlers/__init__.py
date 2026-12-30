@@ -13,6 +13,7 @@ DECLARED = (
     "board_gate",
     "app_gate",
     "finder",
+    "followers",
     "local_guide",
     "history_records",
     "incidents",

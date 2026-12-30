@@ -328,16 +328,13 @@ def test_calculator_is_answered_by_its_declared_server_command():
         assert reply.json["type"] == "antenna-lengths" and reply.json["requestId"]
 
 
-def test_preview_only_monitoring_pages_use_their_installed_legacy_view():
+def test_followers_and_calculator_open_in_the_workspace():
     with factory() as app:
         app.config["WORKSPACE_ENABLED"] = True
         client, _ = sign_in(app)
         boot = bootstrap(client)[1]
-        for page in (
-            "followers",
-        ):
-            assert page not in boot["disconnected"]
-            assert page in boot["legacyPages"]
+        assert "followers" not in boot["disconnected"]
+        assert "followers" not in boot["legacyPages"]
         assert "calculator" not in boot["legacyPages"]
 
 
