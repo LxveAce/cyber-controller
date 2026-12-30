@@ -22,7 +22,7 @@ from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from ..field.security import SecurityLabel
 from ..field.source import SourceRef
 from ..resources import resource_path
-from ..sdr.owner import Busy, Claim
+from ..sdr.owner import Busy, Claim, Overtaken
 from . import recovery, service
 from .frame_rules import FrameRules
 from .wifi_sweep import security_from_elements
@@ -379,11 +379,17 @@ class DeepScan:
         self._capacity_check = None
         self._counts = {"flock": 0, "deauth": 0, "networks": 0}
 
-    def _windows_probe(self, adapter, tshark, capture) -> str:
+    def _windows_probe(self, adapter, tshark, capture, *, stopped=None) -> str:
+        """Raise Overtaken without claiming the adapter or running a tool if STOP ALL came first."""
         worker = _Listener(adapter.copy(), [])
         try:
-            worker.claim = service._owners.claim(service._radio(adapter), "deepscan")
+            # STOP ALL counts the press before any stop runs. The claim sees that press
+            # or came first, in which case the check runs to its own five-second limit.
+            worker.claim = service._owners.claim(service._radio(adapter), "deepscan",
+                                                  stopped=stopped, what="deep scan")
             worker.original = worker.mode()
+        except Overtaken:
+            raise
         except (OSError, ValueError, RuntimeError):
             worker.release("idle")
             return "Adapter is busy or its identity and mode could not be verified."
@@ -470,6 +476,11 @@ class DeepScan:
                         counts=dict(self._counts), active=active,
                         fallback="Scanning normally" if not listeners and not uncertain else "")
 
+    def _stopped_reason(self) -> str:
+        if self._listeners:
+            return "STOP ALL was pressed while deep scan started. It was told to stop."
+        return safety.STOPPED_FIRST.format("deep scan")
+
     def start(self, plan, adapters, *, stopped=None) -> dict:
         with self._lock:
             if self._closed:
@@ -518,7 +529,12 @@ class DeepScan:
             plans = _split_steps(chosen, plan) if len(chosen) > 1 and not windows else {}
             for adapter in chosen:
                 if windows:
-                    self._error = self._windows_probe(adapter, tshark, tool_process.capture)
+                    try:
+                        self._error = self._windows_probe(adapter, tshark, tool_process.capture,
+                                                          stopped=stopped)
+                    except Overtaken:
+                        self._error = self._stopped_reason()
+                        break
                     if self._error:
                         break
                 bands = set(adapter.get("bands", ()))
@@ -527,8 +543,7 @@ class DeepScan:
                 # The checks before each listener take seconds, and STOP ALL waits for this lock.
                 with stop_gate.beginning(stopped) as late:
                     if late:
-                        self._error = ("STOP ALL was pressed while deep scan started. It was told to stop."
-                                       if self._listeners else safety.STOPPED_FIRST.format("deep scan"))
+                        self._error = self._stopped_reason()
                         break
                     self._listeners.append(worker)
                 worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
