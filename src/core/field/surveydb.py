@@ -388,8 +388,6 @@ class _Drive:
         part, open = ready.part, self.open_parts()
         if part.index not in open:
             self._open_part(part, open)
-        elif open[part.index] != FileKind.CC_JSON:
-            raise ValueError("an imported file's part takes no recorded rows")
         entry = survey_rows.selecting()
         held = (self.n, self._stream(entry), part.index)
         lost = self.settle(entry, ready.rows, part.index)
@@ -432,6 +430,14 @@ class _Drive:
             (self.n, *part.to_json().values()))
         self._connection.execute("UPDATE session SET next_part = ? WHERE n = ?",
                                  (part.index + 1, self.n))
+
+    def refuse_rows_beside_files(self) -> None:
+        """The last number given says how many rows of an import's files are kept, so a row from
+        elsewhere would hide one that was never sent."""
+        kind = self._connection.execute(
+            "SELECT origin, row_policy FROM session WHERE n = ?", (self.n,)).fetchone()
+        if kind == ("import", "full") and not self.has_ended():
+            raise ValueError("an unfinished import takes observations only from its files")
 
     def import_rows(self, drive: DriveSession, name: str, offset: int,
                     rows: Sequence[tuple[bool, ReadyRow]]) -> None:
@@ -1090,6 +1096,8 @@ class Survey:
     @staticmethod
     def _put(drive: _Drive, batch: Batch, ready: survey_rows.Ready) -> int:
         """Write the batch, and give how many of its rows were not kept."""
+        if batch.parts or batch.rows.get(OBSERVATIONS):
+            drive.refuse_rows_beside_files()
         counts = None if batch.counts is None else dict(batch.counts)
         values = dict(counts=counts, warnings=batch.warnings, saved_at=batch.taken_at)
         values = {name: value for name, value in values.items() if value is not None}
@@ -1136,6 +1144,8 @@ class Survey:
         ready = survey_rows.ready_rows(stream, rows)
         with self._write() as connection:
             drive = _Drive(connection, id)
+            if stream == OBSERVATIONS:
+                drive.refuse_rows_beside_files()
             kept = len(ready) - drive.settle(stream, ready)
             if kept:
                 connection.execute(

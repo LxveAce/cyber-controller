@@ -108,6 +108,7 @@ def refused(store, kind, ask_it, match=None):
     assert dump(store.folder) == before
 
 
+OTHER = "only from its files"
 SMALL = csv(True, False, True, broken=1)
 LARGE = csv(*(n % 3 > 0 for n in range(1500)))
 NOWHERE = csv(False, False)
@@ -312,9 +313,42 @@ def test_what_does_not_follow_is_refused(survey):
     no(second.name, of(id, more), 0)
     survey.attach(id, first)
     survey.import_part(id, first.name, rows[1:], offset=1, token="b")
-    # A row of another door moves the numbers this file's rows would have had.
-    survey.append(id, OBSERVATIONS, [ap()])
-    no(second.name, of(id, more, 5), 0)
+    survey.import_part(id, second.name, of(id, more, 4), offset=0, token="c")
+
+
+def test_no_other_row_takes_the_number_of_a_row_that_was_not_sent(survey):
+    (first, some), (second, more) = original(FIRST, SMALL), original(SECOND, csv(True))
+    id = importing(survey, first, second)
+    rows = of(id, some)
+
+    def nothing_else_goes_in():
+        refused(survey, ValueError, lambda: survey.append(id, OBSERVATIONS, [ap()]), OTHER)
+        for values in (dict(rows={OBSERVATIONS: [ap()]}), dict(parts=[
+                PartWrite(survey.session(id).next_index(), created_at=1.0, rows=[ap()])])):
+            for state in (None, "running", "stopped"):
+                refused(survey, ValueError, lambda: survey.flush(Batch(
+                    id, None, state=state, stopped_at=NOW, **values)), OTHER)
+
+    nothing_else_goes_in()
+    survey.import_part(id, first.name, rows[:1], offset=0, token="a")
+    nothing_else_goes_in()
+    refused(survey, ValueError, lambda: survey.import_part(
+        id, first.name, rows[2:], offset=2, token="b"), "missing before")
+    # An import that is said to run is no less an import.
+    survey.flush(Batch(id, None, state="running"))
+    nothing_else_goes_in()
+    survey.flush(Batch(id, None, state="waiting"))
+
+    survey.append(id, ALERTS, [alert()])
+    survey.flush(Batch(id, None, rows={ALERTS: [alert("a2")], OBSERVATIONS: []}))
+    survey.import_part(id, first.name, rows[1:], offset=1, token="b")
+    nothing_else_goes_in()
+    send(survey, id, second, more, 4)
+    nothing_else_goes_in()
+    finish(survey, id)
+    assert [row["name"] for row in survey.rows(id, OBSERVATIONS)] == [
+        row.name for row in (*some, *more)]
+    assert len(list(survey.rows(id, ALERTS))) == 2 and survey.check(id) == ()
 
 
 def test_an_import_is_hidden_until_it_is_finished(tmp_path, survey, journal):
