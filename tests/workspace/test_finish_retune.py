@@ -5,12 +5,12 @@ import wave
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
 from src.core.field import files
-from src.core.sdr import calibration, recordings, runner
+from src.core.sdr import audio, calibration, recordings, runner
 from tests.workspace import test_audio_files as gaps
 from tests.workspace import test_parity_audio_recording as takes
 from tests.workspace.recording import save_wait, wait_for_writer
@@ -575,12 +575,17 @@ def test_http_timeout_leaves_squelch_and_frequency_alone(tmp_path):
 def test_a_silent_receiver_refuses_a_recording_until_audio_returns(tmp_path):
     with desktop(tmp_path) as desk:
         run = start(desk)
-        desk.stream.session.stream.last_audio = time.monotonic() - 3
-        assert not desk.audio.status(run)["audioReady"]
-        with pytest.raises(ValueError, match="Wait for receiver audio before recording."):
-            desk.audio.record(run, True)
+        stream = desk.stream.session.stream
+        with patch.object(audio, "time", Mock(monotonic=lambda: 100.0)):
+            stream.last_audio = 97.1
+            assert desk.audio.status(run)["audioReady"]
+            stream.last_audio = 97.0
+            assert not desk.audio.status(run)["audioReady"]
+            with pytest.raises(ValueError, match="Wait for receiver audio before recording."):
+                desk.audio.record(run, True)
         assert not (tmp_path / "recordings").exists()
         desk.stream.feed(PCM)
+        assert desk.audio.status(run)["audioReady"]
         assert desk.audio.record(run, True) == desk.stream.session.writer.record
 
 

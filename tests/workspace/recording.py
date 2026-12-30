@@ -1,6 +1,5 @@
 """Synchronize recording tests with the WAV writer and the receiver."""
 
-import math
 from unittest.mock import patch
 
 from src.core.sdr import audio, recordings
@@ -13,6 +12,13 @@ def save_wait(*, held=False):
     return patch.object(recordings, "SAVE_WAIT", _LIVE_WAIT if held else 30)
 
 
+class _JustNow(float):
+    """A time that is always no age at all, so the receiver's own limit still judges it."""
+
+    def __rsub__(self, now):
+        return 0.0
+
+
 def unbroken_audio():
     """A scripted receiver sends only the blocks its test feeds. The time since the last one
     measures how busy the computer is, so it must not count as a receiver that went silent."""
@@ -20,7 +26,7 @@ def unbroken_audio():
 
     def receive(stream, *args):
         process(stream, *args)
-        stream.last_audio = math.inf
+        stream.last_audio = _JustNow(stream.last_audio)
 
     return patch.object(audio._Stream, "process", receive)
 
