@@ -400,6 +400,7 @@ def test_only_the_current_comparison_can_move(tmp_path, importer, monkeypatch):
         imp.FolderImporter(importer.survey, importer.store).admit(proof)
     with pytest.raises(imp.ImportWaiting, match="busy"):
         importer.import_folder(path.name)
+    assert proof.staged.store.session(path.name).id == path.name
     importer.close()
     with pytest.raises(ValueError):
         importer.admit(proof)
@@ -849,6 +850,7 @@ class Counted:
         self.lock, self.release, self.taken = lock, lock.release, 0
 
     def acquire(self, *args):
+        assert args == (False,), "waited for the lock"
         taken = self.lock.acquire(*args)
         self.taken += taken
         return taken
