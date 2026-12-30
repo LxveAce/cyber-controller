@@ -83,7 +83,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Reports > History, watch live events, filter past activity, check a log's chain, export a redacted copy and manage logs after a confirmation.
 - In Reports > Incidents, open an incident log from this computer, filter it by line, and save the whole report, the matching rows or selected case references.
 - In Scan > Sensing, see the room readings, rejected samples and RuView measurements together, manage profiles, calibration and recordings, and look over local history.
-- In Reports > Diagnostics, the local preview shows each feed reader's mailbox use, dropped records, omitted lines and call times.
+- In Reports > Diagnostics, the local preview shows each feed reader's mailbox use, dropped records, omitted lines and slowest completed call.
 
 ### Changed
 
