@@ -9,7 +9,7 @@ import pytest
 from src.core.field import files
 from src.core.sdr import audio, recordings, runner
 from src.core.sdr.owner import Busy, ReceiverOwner
-from tests.workspace.recording import save_wait
+from tests.workspace.recording import save_wait, unbroken_audio
 
 STICK = "rtlsdr:index0"
 TONE = struct.pack("<hh", 900, 1100) * 240
@@ -75,6 +75,7 @@ def test_slow_reader_resumes_at_oldest_sample_and_wide_fm_stays_open(radio):
 
 
 @save_wait()
+@unbroken_audio()
 def test_gate_omits_quiet_audio_and_tuning_finishes_wav(radio, tmp_path):
     listen, calls, owner = radio
     job = listen.start(STICK, 1_000_000, "am", 4, "auto")
