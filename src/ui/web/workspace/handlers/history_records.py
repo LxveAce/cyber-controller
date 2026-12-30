@@ -36,7 +36,10 @@ DOCUMENT = ("document",)
 LOCAL = (Need("localOnly", "Turn off remote access first."),
          Need("madeHere", "Use the computer running the app."))
 ACTIVITY = "/api/activity-log"
-PORT = re.compile(r"[\w .:-]{1,128}|/dev/(?:tty|cu\.)[\w.-]{1,120}")
+PORT = re.compile(
+    r"(?=.{1,128}\Z)(?:[\w .:-]+|/dev/(?:tty|cu\.)[\w.-]+"
+    r"|/dev/rfcomm[0-9]+|/dev/serial/by-(?:id|path)/\w[\w.:+-]*)"
+)
 Digest = Annotated[Key, re.compile("[a-f0-9]{64}"), Limit(high=64)]
 Name = Annotated[Key, re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"), Limit(high=255)]
 Proof = Annotated[Secret, Limit(low=0)]
