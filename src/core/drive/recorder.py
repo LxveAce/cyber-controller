@@ -30,7 +30,7 @@ from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
 from src.core.field.security import keep_label
 from src.core.field.source import FileKind
-from src.core.field.survey_rows import MAX_BODY, Batch, Choice, Flushed, PartWrite, kept_of
+from src.core.field.survey_rows import MAX_BODY, Batch, Choice, Flushed, PartWrite
 
 from .store import SessionStore
 
@@ -172,11 +172,12 @@ class _Part:
     def add(self, obs) -> bool:
         """False for a sighting that cannot be a line, since every later save would fail on it."""
         try:
-            size = len(_encode(obs.to_json())) + 1
+            size = len(_encode(obs.to_json()))
         except (TypeError, ValueError):
             return False
-        # The words of another sighting may join the line later, and it still has to fit.
-        if size > MAX_BODY // 2:
+        # The name and the label of two other sightings may join the line later, and all three
+        # must fit one line of the database.
+        if size > MAX_BODY // 16:
             return False
         key = (obs.kind, obs.key)
         if obs.lat is None:
@@ -191,7 +192,7 @@ class _Part:
             if not self.points[key].accept(obs, self.step, self.seconds, self.meters):
                 return True
             self.rows.append(obs)
-        self.size += size
+        self.size += size + 1
         self.samples += 1
         return True
 
@@ -1077,28 +1078,18 @@ class DriveRecorder:
         self._closed_rows += sum(
             len(part.rows) + len(part.given) for part in parts if part is not self._part)
         counts["rows"] = self._closed_rows + len(self._part.rows) + len(self._part.given)
-        rows = {entry: pending[entry.name] for entry in _journal_streams() if not entry.selects}
-        tables = {entry: changed for entry, (changed, _) in changes.items()}
-        lost = 0
-        # Left out here, so that the save without a row is the one that counts it.
-        for given in (rows, tables):
-            for entry, records in given.items():
-                given[entry] = [one for one in records if kept_of(entry, one) is not None]
-                lost += len(records) - len(given[entry])
-        if lost:
-            counts["dropped"] += lost
-            with self._lock:
-                self._lose(lost)
         warnings = [w for w in self.warnings() if w.text not in (_WRITE_ERROR, _BATTERY_ERROR)]
         if self._battery_due:
             warnings.append(DriveWarning("source", _BATTERY, time.time(), False, False))
         return Batch(
             self.session.id, uuid4().hex, taken_at,
             parts=[one for one in writes if one.closes or one.rows or one.kept or one.gone],
-            rows=rows, tables=tables,
+            rows={entry: pending[entry.name] for entry in _journal_streams() if not entry.selects},
+            tables={entry: rows for entry, (rows, _) in changes.items()},
             dropped={entry: gone for entry, (_, gone) in changes.items()},
             state=state, stopped_at=None if state == "running" else time.time(),
             counts=counts, warnings=warnings,
+            if_lost=DriveWarning("storage", _FULL, taken_at, False, True),
         )
 
     def _write(self, batch: Batch) -> Flushed:
@@ -1120,7 +1111,6 @@ class DriveRecorder:
         self._saved(flushed.session, batch.counts["rows"], active)
         if flushed.lost:
             with self._lock:
-                self._dirty = True
                 self._lose(flushed.lost)
 
     def _heard(self) -> bool:

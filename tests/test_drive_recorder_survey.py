@@ -36,6 +36,7 @@ NOT_SAVED = "Cannot save the recording."
 INCOMPLETE = "Recording may be incomplete."
 NO_EVIDENCE = "Some alert evidence could not be saved."
 STARTED = 1766900000.25
+LONGEST = MAX_BODY // 16
 SOURCE = SourceRef("host_wifi", "adapter", via="", hops=None, air=False)
 LATEST = streams._LATEST_ALERTS
 
@@ -517,29 +518,62 @@ def test_a_sighting_that_cannot_be_written_changes_nothing_of_its_device(home):
     assert (row["rssi"], row["name"]) == (-60, "test")
 
 
-@pytest.mark.parametrize("policy", ["representative", "full"])
-def test_a_sighting_that_grows_by_the_words_of_another_is_still_kept(survey, policy):
-    drive = begin(survey, policy)
-    live = on_database(survey, drive)
-    half = "x" * (MAX_BODY // 2 - 2000)
-    live.on_observation(placed(100, rssi=-40, rcois=half))
-    live.on_observation(placed(101, rssi=-42, rcois=half, name="", auth=""))
-    live.on_observation(placed(140, rssi=-60, name=half))
-    saved = live.finish(True)
-    rows = survey.page(drive.id, OBSERVATIONS).rows
-    assert saved.counts["dropped"] == 0
-    assert live.counters()["stored"] == saved.counts["rows"] == len(rows) >= 2
-
-
-@pytest.mark.parametrize("policy", ["representative", "full"])
-def test_a_sighting_too_long_to_take_the_words_of_another_is_counted(home, policy):
+@POLICIES
+@pytest.mark.parametrize("known", [False, True], ids=["unplaced", "placed"])
+def test_a_sighting_over_the_longest_line_costs_itself_alone(home, policy, known):
     live, kept = home(policy)
-    long = "x" * (MAX_BODY * 3 // 5)
-    live.on_observation(placed(100, rssi=-40, rcois=long))
-    live.on_observation(placed(140, rssi=-60, name=long))
-    live.on_observation(placed(180, rssi=-50))
+    make = placed if known else sighting
+
+    def long(index, length):
+        obs = make(100 + index, index).kept_as(session_id=live.session.id, seq=index + 1)
+        spare = length - len(recorder._encode(obs.to_json()))
+        return replace(obs, name=obs.name + "x" * spare)
+
+    for obs in (make(100, 0), long(1, LONGEST), long(2, LONGEST + 1), make(103, 3)):
+        live.on_observation(obs)
     saved = live.finish(True)
-    assert (saved.counts["dropped"], saved.counts["rows"], len(kept()[1])) == (2, 1, 1)
+    _, rows = kept()
+    assert [row["heard_at"] for row in rows] == [100, 101, 103]
+    assert (saved.counts["rows"], saved.counts["dropped"]) == (len(rows), 1)
+    assert [w.text for w in saved.warnings] == [FULL]
+
+
+def test_long_words_of_three_sightings_fit_in_one_line(home, survey):
+    live, kept = home("representative")
+    long = "x" * (LONGEST - 1500)
+    live.on_observation(placed(100, rssi=-40, rcois=long))
+    live.on_observation(placed(101, rssi=-60, name=long))
+    live.on_observation(placed(102, rssi=-55, name="", auth=long))
+    saved = live.finish(True)
+    _, rows = kept()
+    strong, = (row for row in rows if row["heard_at"] == 100)
+    assert strong["rcois"] == strong["name"] == strong["auth"] == long
+    assert (saved.counts["rows"], saved.counts["dropped"]) == (len(rows), 0)
+    if live.survey is not None:
+        assert survey.check(saved.id) == ()
+
+
+@POLICIES
+@pytest.mark.parametrize("ends", ["stopped", "interrupted"])
+def test_a_drive_says_how_many_long_sightings_it_left_out(tmp_path, policy, ends):
+    huge = "x" * 360_000
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store, policy)
+        live = on_database(store, drive)
+        for obs in (placed(100, rssi=-40, rcois=huge), placed(101, rssi=-60, name=huge),
+                    placed(102, rssi=-55, name="", auth=huge), sighting(103, 2)):
+            live.on_observation(obs)
+        if ends == "stopped":
+            live.finish(True)
+        else:
+            live.checkpoint()
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        stored = store.session(drive.id)
+        rows = list(store.rows(drive.id, OBSERVATIONS))
+        assert [row["heard_at"] for row in rows] == [103]
+        assert (stored.counts["rows"], stored.counts["dropped"]) == (len(rows), 3)
+        assert FULL in [w.text for w in stored.warnings]
+        assert store.check(drive.id) == ()
 
 
 @pytest.mark.parametrize("refused", [False, True])
@@ -877,16 +911,68 @@ def test_a_loss_is_in_the_save_that_lost_the_row(tmp_path, monkeypatch, ends):
         assert store.check(drive.id) == ()
 
 
-def test_a_loss_only_the_store_finds_is_counted_by_the_next_save(survey, monkeypatch):
+def lose_a_point(monkeypatch, store, live):
+    """Hear a point whose line fails only when the store makes it. Gives the batches sent."""
+    live._track(SimpleNamespace(time_utc=100.0, lat=1.0, lon=2.0, alt_m=None,
+                                speed_mps=None, accuracy_m=None))
+    flush, line, sent, inside = store.flush, TrackPoint.to_json, [], []
+
+    def flushed(batch):
+        sent.append(batch)
+        inside.append(batch)
+        try:
+            return flush(batch)
+        finally:
+            inside.clear()
+
+    def fails_in_the_store(point):
+        if inside:
+            raise MemoryError
+        return line(point)
+
+    monkeypatch.setattr(store, "flush", flushed)
+    monkeypatch.setattr(TrackPoint, "to_json", fails_in_the_store)
+    return sent
+
+
+def test_a_loss_only_the_store_finds_at_a_stop_is_in_the_stored_drive(survey, monkeypatch):
     drive = begin(survey)
     live = on_database(survey, drive)
-    flush = survey.flush
-    with monkeypatch.context() as patch:
-        patch.setattr(survey, "flush", lambda batch: replace(flush(batch), lost=2))
+    live.on_observation(sighting(100))
+    sent = lose_a_point(monkeypatch, survey, live)
+    saved = live.finish(True)
+    assert len(sent) == 1
+    assert saved == survey.session(drive.id)
+    assert (saved.state, saved.counts["dropped"]) == ("stopped", 1)
+    assert [w.text for w in saved.warnings] == [FULL]
+    assert live.counters()["dropped"] == 1
+
+
+def test_a_loss_only_the_store_finds_outlives_an_interruption(tmp_path, monkeypatch):
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store)
+        live = on_database(store, drive)
+        sent = lose_a_point(monkeypatch, store, live)
         live.checkpoint()
-    live.checkpoint()
-    assert survey.session(drive.id).counts["dropped"] == 2
-    live.finish(True)
+        assert len(sent) == 1
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        assert store.opened.interrupted == (drive.id,)
+        stored = store.session(drive.id)
+        assert stored.counts["dropped"] == 1
+        assert FULL in [w.text for w in stored.warnings]
+
+
+def test_a_loss_only_the_store_finds_is_counted_once(survey, monkeypatch):
+    drive = begin(survey)
+    live = on_database(survey, drive)
+    lose_a_point(monkeypatch, survey, live)
+    for index in range(3):
+        live.checkpoint()
+        stored = survey.session(drive.id)
+        assert stored.counts["dropped"] == live.counters()["dropped"] == 1
+        assert [w.text for w in stored.warnings] == [FULL]
+        live.on_observation(sighting(101 + index, index))
+    assert live.finish(True).counts["dropped"] == 1
 
 
 def test_the_notice_passes_the_sentence_the_store_wrote(tmp_path):
