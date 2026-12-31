@@ -12,6 +12,7 @@ ENABLE = "receivers.sleep.enable"
 CANCEL = "receivers.sleep.cancel"
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
+READY_WAIT = 2.0
 
 
 def _execution_state():
@@ -160,7 +161,10 @@ def bind(services):
             window.worker.start()
             preference.window = window
             preference.generation += 1
-            window.ready.wait()
+            if not window.ready.wait(READY_WAIT):
+                window.cancel.set()
+                preference.window = None
+                abort(503, "Sleep prevention did not start in time and was cancelled. Try again.")
             return snapshot()
 
     def cancel(call):
