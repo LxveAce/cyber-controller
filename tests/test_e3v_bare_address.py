@@ -66,7 +66,8 @@ def test_airborne_bssid_line_asks_until_the_scan_stops_then_yes_sends(ws, monkey
 def test_a_whole_other_address_answer_still_refuses_after_bare_line_yes(ws, monkeypatch):
     conn, body = m.split_row_action(ws)
     bare = f"BSSID: {m.B}\r\n"
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: feed_reader(conn, bare))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed_reader(conn, bare)))
     assert ws.post("/api/targets/action", body).status_code == 403
     question = ws.post("/api/targets/action", {**body, "confirm": True})
     assert question.status_code == 403
@@ -92,7 +93,8 @@ def test_bare_address_line_in_a_name_is_a_question_or_a_told_send(
             "end": "head" + ending + line + ending,
             "whole": ending + line + ending}[place]
     air = m.printed(m.B, name, kept=False)
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: feed_reader(conn, air))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed_reader(conn, air)))
     if questions:
         assert ws.post("/api/targets/action", body).status_code == 403
         question = ws.post("/api/targets/action", {**body, "confirm": True})
@@ -117,8 +119,8 @@ def test_a_bare_address_without_a_cut_row_is_still_a_doubt(ws, monkeypatch):
     [board] = ws.actions(key).get_json()["boards"]
     action = next(item for item in board["actions"] if item["name"] == "Deauth AP")
     body = {"target": key, "port": "COM7", "action": "Deauth AP", "lines": action["lines"]}
-    monkeypatch.setattr(action_resolver.time, "sleep",
-                        lambda _seconds: feed_reader(conn, f"BSSID: {m.B}\r\n"))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed_reader(conn, f"BSSID: {m.B}\r\n")))
 
     assert ws.post("/api/targets/action", body).status_code == 403
     question = ws.post("/api/targets/action", {**body, "confirm": True})
@@ -131,9 +133,20 @@ def test_a_bare_address_without_a_cut_row_is_still_a_doubt(ws, monkeypatch):
 
 def test_a_new_bare_address_after_yes_asks_again(ws, monkeypatch):
     conn, body = m.split_row_action(ws)
+    hand_on = conn.emit
+
+    def emit_beside_a_sleeping_thread(line):
+        hand_on(line)
+        if line.startswith("   BSSID:"):
+            # A worker of another part of the app may sleep in the middle of the board's answer.
+            worker = threading.Thread(target=lambda: time.sleep(0))
+            worker.start()
+            worker.join()
+
+    conn.emit = emit_beside_a_sleeping_thread
     other = [m.B]
-    monkeypatch.setattr(action_resolver.time, "sleep",
-                        lambda _seconds: feed_reader(conn, f"BSSID: {other[0]}\r\n"))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed_reader(conn, f"BSSID: {other[0]}\r\n")))
     assert ws.post("/api/targets/action", body).status_code == 403
     first = ws.post("/api/targets/action", {**body, "confirm": True})
     assert first.status_code == 403
