@@ -155,6 +155,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- Turning on sleep prevention now fails with a message after two seconds if its first check stalls, instead of waiting; STOP ALL is not held up, and you can try again.
+- A drone report with an unreadable position now keeps the rest of the report.
+- History now shows Linux serial port names that contain punctuation or escaped spaces.
+- On the older Software OS tab, the question before a card is written now repeats the selected profile's warning.
 - You can stop listening to LoRa, end a listening session or stop a sensor decoder while the app reads upload keys at the start of the first drive.
 - A delayed STOP ALL no longer ends a listening session, decoder or receiver check you asked for after the press. A second press reaches receiver work started between the two presses, even while the first stop is still under way.
 - The STOP ALL result for an LxveNode now says that the app sent no stop through its terminal. A separate link can still carry a stop to the board behind it.
