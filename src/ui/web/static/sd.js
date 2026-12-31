@@ -86,8 +86,11 @@ function initSDImages() {
     const pickedImage = selectedImage();
     const pickedDrive = selectedDrive();
     if (!pickedImage || !pickedDrive || work || early) return;
+    const danger = profile.selectedOptions[0]?.dataset.danger;
+    const warning = danger ? "This profile is labelled " + danger + ". " : "";
     if (!window.confirm("Write " + pickedImage.name + " to " + pickedDrive.device + " (" +
-      pickedDrive.name + ")?\n\nAll data on this drive will be overwritten. Cancellation waits for a safe stop.")) return;
+      pickedDrive.name + ")?\n\n" + warning +
+      "All data on this drive will be overwritten. Cancellation waits for a safe stop.")) return;
     write.disabled = true;
     display(status);
     let sent = false;

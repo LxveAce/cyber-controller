@@ -19,7 +19,7 @@
         <select class="field" id="sd-profile">
           <option value="">Choose profile</option>
           {% for row in flash.flashable + flash.unavailable if row.id in ('pwnagotchi', 'raspyjack') %}
-          <option value="{{ row.id }}">{{ row.name }}{% if row.danger %} · {{ row.danger }}{% endif %}</option>
+          <option value="{{ row.id }}" data-danger="{{ row.danger }}">{{ row.name }}{% if row.danger %} · {{ row.danger }}{% endif %}</option>
           {% endfor %}
         </select>
         <button class="btn sm" id="sd-find-images" type="button">Find images</button>
