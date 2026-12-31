@@ -2,7 +2,7 @@
 
 import json
 import sys
-from contextlib import contextmanager, redirect_stderr
+from contextlib import closing, contextmanager, redirect_stderr
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -12,9 +12,15 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.drive.front import Front, Home
 from src.core.drive.store import SessionStore
+from src.core.field.drive import DriveSession
+from src.core.field.surveydb import open_survey
 from src.core.hostradio import service, wifi_inventory
+from src.security import win_acl
+from tests.test_drive_front import move
 from tests.test_drive_report import sighting
+from tests.test_folder_checks import passes
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_input_state import HOME, blocked
 
@@ -61,7 +67,8 @@ def desktop(root):
         app.config.update(WORKSPACE_ENABLED=True, TESTING=True)
         field = app.extensions["cc_field"]
         host = field._services["hostradio"] = service.build(field)
-        store = field._services["drive_store"] = SessionStore(root)
+        store = SessionStore(root)
+        field._services.update(drive_store=store, survey=Front(store, None, ""))
         ids = seed(store)
         client, headers = sign_in(app)
         yield SimpleNamespace(client=client, headers=headers, hardware=hardware, diagnosis=diagnosis,
@@ -161,6 +168,23 @@ def test_stale_or_invalid_groups_cannot_mix_versions_or_read_other_files(desk):
     desk.store.append(desk.ids[0], "observations", [{"bad": "private-row"}])
     invoke(desk, COMPARE, data, 409)
     invoke(desk, COMPARE, groups(desk), 409)
+    desk.hardware.assert_not_called()
+
+
+def test_a_lap_that_moves_to_the_database_is_still_compared(desk, monkeypatch):
+    passes(monkeypatch)
+    data = groups(desk)
+    before = invoke(desk, COMPARE, data)
+    # The move keeps a drive only where its folder can be made private, which the desktop's own
+    # patch refuses. This one has to end before that one does.
+    with (patch.object(win_acl, "_run_icacls", return_value=True),
+          closing(open_survey(desk.store.root, app_version="1")) as survey):
+        front = desk.field._services["survey"] = Front(desk.store, survey, "")
+        assert isinstance(move(front, desk.ids[0]), DriveSession)
+        assert front.home(desk.ids[0]) is Home.DATABASE
+        assert len(invoke(desk, SAVED)["laps"]) == 4
+        invoke(desk, COMPARE, data, 409)
+        assert invoke(desk, COMPARE, groups(desk)) == before
     desk.hardware.assert_not_called()
 
 

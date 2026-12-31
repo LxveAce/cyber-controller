@@ -31,22 +31,25 @@ def _adapter(row, owners):
                 reason=row.get("reason") or "")
 
 
-def _reference(store, record):
-    # Bind a choice to both files. Neither the storage path nor observation keys leave the app.
-    stamps = report._fingerprint(store, record, None)[2]
-    return sha256(f"{record}:{stamps}".encode()).hexdigest()
+def _reference(front, record):
+    # Bind a choice to what was saved. Neither the storage path nor observation keys leave the app.
+    stamp = report._stamp(front, record, None)
+    if stamp is None:
+        raise FileNotFoundError("The drive has no saved observations.")
+    _, home, _, _, revision = stamp
+    return sha256(f"{record}:{home.value}:{revision}".encode()).hexdigest()
 
 
-def _choices(store):
-    if store is None:
+def _choices(front):
+    if front is None:
         return None
     laps = []
     try:
-        for row in store.list():
+        for row in front.sessions():
             if row.state != "stopped":
                 continue
             try:
-                ref = _reference(store, row.id)
+                ref = _reference(front, row.id)
             except FileNotFoundError:
                 continue
             laps.append(dict(record=row.id, ref=ref, started=row.started_at, ended=row.stopped_at))
@@ -95,12 +98,12 @@ def _timing(laps, band, shared):
                 interval=_sample(gaps), missing=len(shared) * (len(laps) - 1) - len(gaps))
 
 
-def _compare(store, data):
+def _compare(front, data):
     a, b = data["a"].split(","), data["b"].split(",")
     requested = set(a + b)
     if len(requested) != len(a + b):
         abort(400, "Use each saved lap only once.")
-    choices = _choices(store)
+    choices = _choices(front)
     if choices is None:
         abort(503, "Saved drives are unavailable.")
     selected = {row["ref"]: row for row in choices if row["ref"] in requested}
@@ -109,7 +112,7 @@ def _compare(store, data):
     total = 0
     for row in selected.values():
         lap = _SavedLap()
-        result = report._read(store, row["record"], None, None, lap)
+        result = report._read(front, row["record"], None, None, lap)
         if result["state"] != "ok" or lap.truncated:
             abort(409, "Choose intact, completed laps within the drive report limit after recording stops.")
         total += sum(len(times) for times in lap.times.values())
@@ -118,7 +121,7 @@ def _compare(store, data):
         row["times"] = lap.times
         row["unknownBand"] = lap.unknown_band
     try:
-        changed = any(ref != _reference(store, row["record"]) for ref, row in selected.items())
+        changed = any(ref != _reference(front, row["record"]) for ref, row in selected.items())
     except (ValueError, OSError):
         changed = True
     if changed:
@@ -175,7 +178,7 @@ def bind(services):
     def saved(call):
         _current(call)
         return dict(kind="hostInputs", inventory=inventory(call),
-                    laps=_choices(services.field.service("drive_store")))
+                    laps=_choices(services.field.service("survey")))
 
     def refresh(call):
         _current(call)
@@ -189,7 +192,7 @@ def bind(services):
 
     def compare(call):
         _current(call)
-        return _compare(services.field.service("drive_store"), call.request)
+        return _compare(services.field.service("survey"), call.request)
 
     compare.classify = _classify
     return {"receivers.inputs.saved": saved, "receivers.inputs.refresh": refresh,

@@ -226,18 +226,6 @@ class _Lap:
         return 60 * len(times) / max(60, max(times.values()) - self.start)
 
 
-def _fingerprint(store, id, part):
-    folder = store.session_dir(id)
-    stamps = []
-    for name in ("session.json", "observations.jsonl"):
-        path = folder / name
-        if path.is_symlink() or path.is_junction():
-            raise ValueError("unexpected link")
-        info = path.stat()
-        stamps.append((info.st_size, info.st_mtime_ns))
-    return folder.absolute(), part, tuple(stamps)
-
-
 def _stamp(front: Front, id: str, part: int | None):
     home = front.home(id)
     revision = front.revision(id)
