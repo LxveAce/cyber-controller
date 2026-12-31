@@ -3,6 +3,9 @@ colonelpanichacks/drone-mesh-mapper (remoteid-mesh/src/main.cpp). Nothing transm
 """
 from __future__ import annotations
 
+import json
+from dataclasses import replace
+
 import pytest
 
 from src.core.remote_id import (
@@ -93,6 +96,29 @@ def test_nonfinite_coordinate_clears_only_its_own_position(field):
         assert not d.has_pilot_location and d.has_drone_location
         assert (d.pilot_lat, d.pilot_long) == (0.0, 0.0)
         assert (d.drone_lat, d.drone_long) == (1.5, 12.5)
+
+
+@pytest.mark.parametrize("field, value", [
+    ("drone_lat", None),
+    pytest.param("drone_lat", 10**399, id="400-digit-latitude"),
+    ("pilot_long", []),
+    ("drone_lat", "abc"),
+    ("pilot_lat", {}),
+    ("drone_long", True),
+])
+def test_unreadable_coordinate_clears_only_its_own_position(field, value):
+    fields = json.loads(_FULL)
+    fields["drone_lat"] = "37.774929"
+    fields["pilot_long"] = "-122.42"
+    fields[field] = value
+    report = parse_detection_json(json.dumps(fields))
+    full = parse_detection_json(_FULL)
+    if field.startswith("drone_"):
+        assert report == replace(full, drone_lat=0.0, drone_long=0.0)
+        assert not report.has_drone_location and report.has_pilot_location
+    else:
+        assert report == replace(full, pilot_lat=0.0, pilot_long=0.0)
+        assert not report.has_pilot_location and report.has_drone_location
 
 
 def test_unset_coordinates_report_no_location():

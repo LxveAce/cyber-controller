@@ -163,8 +163,14 @@ def parse_detection_json(line: str) -> "RemoteIdDetection | None":
 
 
 def _reported_position(fields: dict, subject: str) -> tuple[float, float]:
-    lat = float(fields.get(f"{subject}_lat", _UNSET))
-    lon = float(fields.get(f"{subject}_long", _UNSET))
+    lat = fields.get(f"{subject}_lat", _UNSET)
+    lon = fields.get(f"{subject}_long", _UNSET)
+    if isinstance(lat, bool) or isinstance(lon, bool):
+        return _UNSET, _UNSET
+    try:
+        lat, lon = float(lat), float(lon)
+    except (ValueError, TypeError, OverflowError):
+        return _UNSET, _UNSET
     if not (math.isfinite(lat) and math.isfinite(lon)):
         return _UNSET, _UNSET
     return lat, lon
