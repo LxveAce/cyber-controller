@@ -265,13 +265,13 @@ def test_a_parser_replacement_during_the_answer_vetoes_an_old_match(bench, monke
     def replace(_seconds):
         bench.ingestor.attach(board, type(old)())
 
-    monkeypatch.setattr(action_resolver.time, "sleep", replace)
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=replace))
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 
     assert (ran.outcome, ran.reason) == ("not_sure", reader_not_sure())
     assert board.wire == [CHECK]
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=lambda _seconds: None))
     bench.pool.add(Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
                           device_source=PORT, extra={"index": 3}))
     retried = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
@@ -285,7 +285,8 @@ def test_a_split_row_arriving_after_the_answer_is_said_with_questions_off(bench,
     target = Target(mac=BSSID, target_type=TargetType.AP, ssid="Lab", channel=6,
                     device_source=PORT, extra={"index": 3})
     bench.pool.add(target)
-    monkeypatch.setattr(action_resolver.time, "sleep", lambda _seconds: feed(board, row("\ncut")))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed(board, row("\ncut"))))
 
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
@@ -359,7 +360,7 @@ def test_stop_all_can_write_during_the_question_and_cancels_the_action(bench, mo
         engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), confirmed=False,
                         origin=Origin.PERSON)
 
-    monkeypatch.setattr(action_resolver.time, "sleep", during_wait)
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=during_wait))
     ran = bench.run(port=PORT, target=bench.pool.get(target.key), confirmed=False,
                     settings=NO_CONFIRM)
 

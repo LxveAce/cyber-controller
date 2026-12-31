@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from threading import Event, Thread
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,7 +121,7 @@ def test_two_simultaneous_doubt_yes_requests_use_one_question(ws, monkeypatch):
         entered.set()
         release.wait()
 
-    monkeypatch.setattr(action_resolver.time, "sleep", wait_for_second)
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(sleep=wait_for_second))
 
     def client():
         other = ws.app.test_client()

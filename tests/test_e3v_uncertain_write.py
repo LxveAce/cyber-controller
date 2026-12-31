@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.core import action_resolver
@@ -76,8 +78,8 @@ def test_an_uncertain_first_write_with_a_bare_line_says_both_doubts(
         ws, safety_settings, monkeypatch):
     conn, body = m.split_row_action(ws)
     safety_settings(confirm=False)
-    monkeypatch.setattr(action_resolver.time, "sleep",
-                        lambda _seconds: feed_reader(conn, f"BSSID: {m.B}\r\n"))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: feed_reader(conn, f"BSSID: {m.B}\r\n")))
     original = conn.write
 
     def fail_after_handoff(text):

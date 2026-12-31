@@ -3,6 +3,8 @@ See CommandLine.cpp:86-87, 270, 392 and 985-986 for echoes and scan boundaries,
 WiFiScan.cpp:7580-7678 for rows and tests/marauder_answers.py for replies."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("flask")
@@ -316,8 +318,8 @@ def test_a_new_split_row_after_the_acknowledgement_requires_a_new_yes(ws, monkey
     conn, body = split_row_action(ws)
     assert ws.post("/api/targets/action", body).status_code == 403
     assert ws.post("/api/targets/action", {**body, "confirm": True}).status_code == 403
-    monkeypatch.setattr(action_resolver.time, "sleep",
-                        lambda _seconds: emit(conn, printed(B, "New\ncut", kept=False)))
+    monkeypatch.setattr(action_resolver, "time", SimpleNamespace(
+        sleep=lambda _seconds: emit(conn, printed(B, "New\ncut", kept=False))))
     again = ws.post("/api/targets/action", {**body, "acknowledge_number_doubt": True})
 
     assert (again.status_code, again.get_json().get("label")) == (
