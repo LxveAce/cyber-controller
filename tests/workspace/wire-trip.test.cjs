@@ -113,6 +113,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
   await report.click();
   const first = await verified("5 placed");
   assert.equal(first.record, crossing);
+  assert.equal(posts.find(p => p.event.id === "drive.summary").reply.result.state, "withheld");
   assert.equal(first.boards, 2);
   assert.deepEqual(first.rows.map(r => r.reason), ["placed", "placed", "poor_accuracy", "stale",
     "gap", "placed", "placed", "no_position", "placed"]);

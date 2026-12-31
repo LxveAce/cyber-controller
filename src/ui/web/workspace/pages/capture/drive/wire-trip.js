@@ -107,7 +107,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-trip", (root, context) => {
   host.addEventListener("result", ({detail}) => {
     if (detail?.kind === "driveReport") {
       if (detail.record !== context.requests["drive.summary"]?.record) return;
-      if (["ok", "damaged", "empty"].includes(detail.state)) check(detail.record);
+      // The report refuses a drive with withheld rows. This check leaves those rows out and counts them.
+      if (["ok", "damaged", "empty", "withheld"].includes(detail.state)) check(detail.record);
       else unavailable();
     } else if (detail?.kind === "savedPositions") {
       if (detail.record === context.requests[command]?.record) show(detail);
