@@ -49,7 +49,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In the workspace, open STOP ALL plan to see what the app would try on each board, which boards it would skip and where an earlier stop is still waiting or going out. Viewers can read and refresh the plan too. Opening it sends nothing to the boards. A stop may still reach a board after the wait ends.
-- In Devices > OS images, see the space used by kept images, with sizes and dates for reusable copies and older files. With remote access off, a local operator can delete one copy at a time. Delete asks even with Safety warnings off. Prepared copies and drives stay as they are. On Windows the list skips folders reached through a junction.
+- With remote access off, a local operator can see in Devices > OS images the space used by kept images, with sizes and dates for reusable copies and older files, and delete one copy at a time. Delete asks even with Safety warnings off. Prepared copies and drives stay as they are. On Windows the list skips folders reached through a junction.
 - With an access gate set, a WiGLE, WDG Wars or Wardrift key you save goes into the app's encrypted vault and not into the settings file. Older keys move there at a start in which the vault is open. A key stays in the settings file, not encrypted, when that file cannot be written or holds a different key from the vault's. Tools > Settings > Upload keys says where each key lies and has a button that moves or removes what is left. It also says when a damaged settings file, set aside earlier, may still hold one. Uploads then need the app unlocked.
 - Tools > Settings > Upload keys has a switch, Upload on its own. With it on, a drive you end with Stop and save on the older Drive page sends its finished files to every service with a key, without asking again. Ending a drive in the workspace, STOP ALL and a survey's save and stop keep them on this computer. An older settings file with the choice on no longer stops a drive or a survey from starting, and Stop works.
 - Capture > Library > Device history looks for one address in your saved drives and shows when and where it was heard, newest first, at most 500 sightings at once. It is off until you switch it on. A search reads whole drives from the newest back and opens no further one once it has read 1,000,000 rows; a button goes on with older drives. It stores nothing new and sends nothing. The page says when an address is one a device makes up.
@@ -156,9 +156,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Turning on sleep prevention now fails with a message after two seconds if its first check stalls, instead of waiting; STOP ALL is not held up, and you can try again.
-- A drone report with an unreadable position now keeps the rest of the report.
+- Incoming drone detector reports now keep their other fields when a position is unreadable.
 - History now shows Linux serial port names that contain punctuation or escaped spaces.
-- On the older Software OS tab, the question before a card is written now repeats the selected profile's warning.
+- On the older page, the question before an SD card is written under Device > Firmware now repeats the selected profile's warning.
 - You can stop listening to LoRa, end a listening session or stop a sensor decoder while the app reads upload keys at the start of the first drive.
 - A delayed STOP ALL no longer ends a listening session, decoder or receiver check you asked for after the press. A second press reaches receiver work started between the two presses, even while the first stop is still under way.
 - The STOP ALL result for an LxveNode now says that the app sent no stop through its terminal. A separate link can still carry a stop to the board behind it.
@@ -167,7 +167,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - If the sightings in a saved drive change while Analyze > Map checks coverage, the page asks you to reopen Map. Devices > Mesh no longer combines packets from one save with nodes from another.
 - Downloading one WiGLE part keeps the readable sightings even if a row is damaged or its date cannot be written. A skipped date no longer pulls a sighting from the next part into the download.
 - On the older Drive page, Download file now finds an imported WiGLE part in the saved originals. If you edited the file, choose the original itself to download your edited copy.
-- Reports and comparisons on the older Drive page now explain why they cannot give totals when a sighting was withheld or belongs to another recording.
+- Reports and comparisons on the older Drive page now explain why they cannot give totals when a sighting was withheld or belongs to another recording. Capture > Drive refuses a report with withheld sightings too.
 - With "Upload on its own" turned on, Stop and save on the older Drive page keeps readable rows in the upload and leaves a warning on the drive if it skips unreadable ones. The app can still prepare aircraft and mesh summaries if a receiver clock is far ahead.
 - A link in place of one recording's originals folder no longer hides the other aircraft and mesh summaries in Reports > Sharing.
 - On Windows, opening a drive's alert evidence no longer drops an entry the app is saving at the same time.
@@ -343,7 +343,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - STOP ALL now interrupts a Drive that is still starting, stops its inputs and keeps what it recorded. A pending request to start a Drive or LoRa Listen no longer starts it after STOP ALL. Stop listening responds even while a Drive is starting.
 - STOP ALL now also holds back a scanner run, partner session, aircraft reception or recording, packet capture, passive board input or hunt whose request was still arriving, and says so. Identify, Set light, Make hub, Pair, Admit and Check board are not written after a stop and read as not sent. STOP ALL no longer waits for the scanner hub to save or a packet capture to look up an account.
 - ESP32-DIV: a network or Bluetooth name that looks like a result line or the board's banner no longer changes what is listed, and a very long line no longer stalls the board's output.
-- The network list now marks a BW16 scan as doubtful when the reader cuts a line that contains only spaces.
 
 ### Removed
 
