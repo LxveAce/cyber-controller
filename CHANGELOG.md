@@ -168,7 +168,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Downloading one WiGLE part keeps the readable sightings even if a row is damaged or its date cannot be written. A skipped date no longer pulls a sighting from the next part into the download.
 - On the older Drive page, Download file now finds an imported WiGLE part in the saved originals. If you edited the file, choose the original itself to download your edited copy.
 - Reports and comparisons on the older Drive page now explain why they cannot give totals when a sighting was withheld or belongs to another recording. Capture > Drive refuses a report with withheld sightings too.
-- On Capture > Drive, picking another row while a drive report loads now keeps that row's positions when the report arrives. If you change the drive under Saved drives meanwhile, the late report no longer shows its totals there.
+- On Capture > Drive, picking another row while a drive report loads now keeps that row's positions when the report arrives. A late report shows totals only when its drive is selected under Saved drives.
 - With "Upload on its own" turned on, Stop and save on the older Drive page keeps readable rows in the upload and leaves a warning on the drive if it skips unreadable ones. The app can still prepare aircraft and mesh summaries if a receiver clock is far ahead.
 - A link in place of one recording's originals folder no longer hides the other aircraft and mesh summaries in Reports > Sharing.
 - On Windows, opening a drive's alert evidence no longer drops an entry the app is saving at the same time.
