@@ -48,6 +48,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Added
 
+- In the workspace, open STOP ALL plan to see what the app would try on each board, which boards it would skip and where an earlier stop is still waiting or going out. Viewers can read and refresh the plan too. Opening it sends nothing to the boards. A stop may still reach a board after the wait ends.
+- In Devices > OS images, see the space used by kept images, with sizes and dates for reusable copies and older files. With remote access off, a local operator can delete one copy at a time. Delete asks even with Safety warnings off. Prepared copies and drives stay as they are. On Windows the list skips folders reached through a junction.
 - With an access gate set, a WiGLE, WDG Wars or Wardrift key you save goes into the app's encrypted vault and not into the settings file. Older keys move there at a start in which the vault is open. A key stays in the settings file, not encrypted, when that file cannot be written or holds a different key from the vault's. Tools > Settings > Upload keys says where each key lies and has a button that moves or removes what is left. It also says when a damaged settings file, set aside earlier, may still hold one. Uploads then need the app unlocked.
 - Tools > Settings > Upload keys has a switch, Upload on its own. With it on, a drive you end with Stop and save on the older Drive page sends its finished files to every service with a key, without asking again. Ending a drive in the workspace, STOP ALL and a survey's save and stop keep them on this computer. An older settings file with the choice on no longer stops a drive or a survey from starting, and Stop works.
 - Capture > Library > Device history looks for one address in your saved drives and shows when and where it was heard, newest first, at most 500 sightings at once. It is off until you switch it on. A search reads whole drives from the newest back and opens no further one once it has read 1,000,000 rows; a button goes on with older drives. It stores nothing new and sends nothing. The page says when an address is one a device makes up.
@@ -121,6 +123,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
+- Capture > Library flags missing originals and changes in file size as soon as you open the list. The saved rows remain available. Preview also checks the contents.
+- Reports > Sharing asks for a fresh review of an aircraft or mesh summary if you save the drive again before sending it.
 - After five wrong answers at the access gate, the older pages start nothing and show nothing until the wait is over, and say how long that is. STOP ALL and every other stop, disconnect and close still work.
 - A line typed to one board asks once before it restarts the board, resets its settings, starts a firmware update or joins it to a network. In Console and the dock's Terminal such a line is marked WRITES. A stop still goes at once.
 - With safety warnings off, sends from the workspace no longer ask either: typed lines, broadcasts, a mesh message, the start of a drive. Connecting, flashing, erasing, sharing, files, settings and access still ask, and so do making a hub, admitting a board to it and setting a board's light. The activity log says when a command went without a question. Tools > Settings > Safety lists what stops asking.
@@ -151,6 +155,21 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- You can stop listening to LoRa, end a listening session or stop a sensor decoder while the app reads upload keys at the start of the first drive.
+- A delayed STOP ALL no longer ends a listening session, decoder or receiver check you asked for after the press. A second press reaches receiver work started between the two presses, even while the first stop is still under way.
+- The STOP ALL result for an LxveNode now says that the app sent no stop through its terminal. A separate link can still carry a stop to the board behind it.
+- With Safety warnings on, Play on the older Macros page asks before the first step if a saved macro updates firmware, resets settings, joins a network or restarts the board. It lists the affected steps without showing values you typed and checks them again when you confirm. To allow transmission, tick "authorized use" separately.
+- On the older Macros page, a second Play on the same board now explains the wait and sends nothing more until the first request gets an answer. The page also says when the app refuses to play a macro because it is closing.
+- If the sightings in a saved drive change while Analyze > Map checks coverage, the page asks you to reopen Map. Devices > Mesh no longer combines packets from one save with nodes from another.
+- Downloading one WiGLE part keeps the readable sightings even if a row is damaged or its date cannot be written. A skipped date no longer pulls a sighting from the next part into the download.
+- On the older Drive page, Download file now finds an imported WiGLE part in the saved originals. If you edited the file, choose the original itself to download your edited copy.
+- Reports and comparisons on the older Drive page now explain why they cannot give totals when a sighting was withheld or belongs to another recording.
+- With "Upload on its own" turned on, Stop and save on the older Drive page keeps readable rows in the upload and leaves a warning on the drive if it skips unreadable ones. The app can still prepare aircraft and mesh summaries if a receiver clock is far ahead.
+- A link in place of one recording's originals folder no longer hides the other aircraft and mesh summaries in Reports > Sharing.
+- On Windows, opening a drive's alert evidence no longer drops an entry the app is saving at the same time.
+- When you specify the chip, the offline folder checker now reads the chip number from the bootloader of a whole ESP image even if the partition table lies past `0x8000`. If it does not recognize the number, it still checks for damage and counts an otherwise sound image as unknown.
+- On macOS, writing an image to an SD card or USB drive now fills the rest of the last 512-byte sector with zeros if the image ends partway through it.
+- If the app opens a drive but cannot read the first block of the image, the older Software OS tab no longer says the drive needs to be written again.
 - On Windows, a second copy of the app waiting to record a RuView start no longer resets the folder's permissions before its turn, which could refuse the first copy's start. Other saves in that folder at the same moment, such as the activity log's, can still do that.
 - A drive that listened with this computer's Bluetooth is no longer discarded, or reported as ended, while that scan has not stopped or its adapter was not confirmed released, also when STOP ALL or closing the app stopped the radios first. The drive is kept and its stop fails; the error shown does not name Bluetooth yet. A radio start that fails part-way asks what it had switched on to stop.
 - In the workspace, a start that was asked for before STOP ALL or a disarm and is still waiting for the same board is no longer sent after it. It is refused and says the stop came first. One write to a board can answer more than one press of the same kind, as long as the board's firmware choice has not changed since that write. STOP ALL presses that give up waiting for a busy board share one pending stop, which the app tries to send before it lets the board go.
