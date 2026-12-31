@@ -14,12 +14,12 @@ BOOT = esp_image_bytes(
 APP = esp_image_bytes(kind="app", chip_id=0, flash_size_code=2)
 
 
-def merged(table_at=None, app_at=0x10000):
-    data = b"\xff" * 0x1000 + BOOT
+def merged(table_at=None, app_at=0x10000, *, boot_at=0x1000, boot=BOOT, app=APP):
+    data = b"\xff" * boot_at + boot
     if table_at is not None:
         factory = VectorPartition("factory", 0, 0, app_at, MIB)
         data = data.ljust(table_at, b"\xff") + binary_partition_table(4 * MIB, entries=(factory,))
-    return data.ljust(app_at, b"\xff") + APP
+    return data.ljust(app_at, b"\xff") + app
 
 
 def inspect(tmp_path, data):
@@ -94,6 +94,20 @@ def test_relocated_table_checks_board_and_plan(stage, number, chip, board, reaso
     failure = images.against_board(result, BoardRead(board))
     assert isinstance(failure, Refused) and failure.why == "chip"
     assert failure.reason == reason
+
+
+@pytest.mark.parametrize("plan,boot_at,number,chip", [
+    ("esp32s3", 0x0, 5, "esp32c3"),
+    ("esp32c5", 0x2000, 18, "esp32p4"),
+])
+def test_relocated_table_reads_chip_at_planned_offset(stage, plan, boot_at, number, chip):
+    boot = esp_image_bytes(kind="bootloader", chip_id=number, flash_size_code=2)
+    app = esp_image_bytes(kind="app", chip_id=number, flash_size_code=2)
+    file = stage(merged(0x9000, boot_at=boot_at, boot=boot, app=app))
+    result = images.check(file, Expect(ff.WHOLE, plan), takes=frozenset())
+    assert isinstance(result, images.Checked)
+    assert result.proved == {"structure"} and result.notes == ()
+    assert result.chip == chip
 
 
 def test_unknown_bootloader_chip_withholds_structure(tmp_path):
