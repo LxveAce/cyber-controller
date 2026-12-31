@@ -130,7 +130,7 @@ def test_mixed_group_preserves_review_and_placed_parts(front, tmp_path, monkeypa
     for part, item in zip(saved.parts, saved.files[:2], strict=True):
         assert (part.filename, part.kind, part.rows, part.bytes, part.sha256, part.created_at) == (
             item.name, item.kind, 1, item.bytes, item.sha256, item.imported_at)
-        download = exports.export(front.folders, saved.id, "wigle", part=part.index)[1]
+        download = exports.export(front, saved.id, "wigle", part=part.index)[1]
         row, = read_wigle_file(download.decode()).rows
         assert row["Frequency"] == ("2412" if part.index == 1 else "5955")
     rows = list(front.records(saved.id, streams.OBSERVATIONS))

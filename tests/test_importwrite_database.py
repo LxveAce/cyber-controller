@@ -6,7 +6,7 @@ import pytest
 
 from src.core.aircraft.files import preview_recovery
 from src.core.drive import import_writer, session_files
-from src.core.drive.front import FilesNotHere, Front, Home
+from src.core.drive.front import Front, Home
 from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
 from src.core.field.streams import AIRCRAFT, ALERTS, MESH_NODES, OBSERVATIONS
@@ -64,13 +64,10 @@ def test_same_reviewed_files_and_records_in_both_homes(front, tmp_path):
     for file in saved.files:
         assert session_files.open_original(directory / "originals", file) == inputs[file.name]
         assert old.read_file(before.id, "originals", file.name) == inputs[file.name]
-        with pytest.raises(FilesNotHere):
-            front.read_file(saved.id, "originals", file.name)
+        assert front.read_file(saved.id, "originals", file.name) == inputs[file.name]
     for part in saved.parts:
-        with pytest.raises(FileNotFoundError):
-            old.read_file(before.id, "parts", part.filename)
-        with pytest.raises(FilesNotHere):
-            front.read_file(saved.id, "parts", part.filename)
+        assert old.read_file(before.id, "parts", part.filename) == inputs[part.filename]
+        assert front.read_file(saved.id, "parts", part.filename) == inputs[part.filename]
 
 
 def test_database_import_refuses_a_linked_sessions_directory(front, tmp_path):
