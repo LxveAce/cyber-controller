@@ -38,7 +38,7 @@ LOCAL = (Need("localOnly", "Turn off remote access first."),
 ACTIVITY = "/api/activity-log"
 PORT = re.compile(
     r"(?=.{1,128}\Z)(?:[\w .:-]+|/dev/(?:tty|cu\.)[\w.-]+"
-    r"|/dev/rfcomm[0-9]+|/dev/serial/by-(?:id|path)/\w[\w.:+-]*)"
+    r"|/dev/rfcomm[0-9]+|/dev/serial/by-(?:id|path)/(?!\.{1,2}\Z)[^/\s\x00-\x1f\x7f-\x9f]+)"
 )
 Digest = Annotated[Key, re.compile("[a-f0-9]{64}"), Limit(high=64)]
 Name = Annotated[Key, re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"), Limit(high=255)]
