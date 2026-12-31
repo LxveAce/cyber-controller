@@ -172,8 +172,31 @@ test("A late drive report leaves the drive chosen after it in place", async t =>
   const {page, panel, row, report, raw, checks, verified, picker, record, errors, network} = await mount(t);
   const summary = page.getByRole("group", {name: "Saved drives"}).locator("p");
   const positions = panel.getByRole("status");
+  const path = ["File", "Capture", "Drive", "Open drive report"];
+  const item = name => page.getByRole("menuitem", {name, exact: true});
+  const routes = {
+    "the page button": () => report.click(),
+    "the menu by keyboard": async () => {
+      await page.keyboard.press("F10");
+      for (const name of path) {
+        await item(name).focus();
+        await page.keyboard.press("Enter");
+      }
+    },
+    "the menu by mouse": async () => {
+      for (const name of path) await item(name).click();
+    },
+    "the command palette": async () => {
+      await page.locator("body").press("Control+K");
+      await page.getByRole("combobox", {name: "Find a page or command"}).fill("Open drive report");
+      await page.getByRole("option", {name: /Open drive report/}).waitFor();
+      await page.keyboard.press("Enter");
+    }
+  };
+  const crossing = await record("River crossing");
+  const back = await record("Return leg");
 
-  async function late(key, state, choose) {
+  async function late(ask, key, state, choose) {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     const arrived = new Promise(resolve => {
@@ -182,39 +205,47 @@ test("A late drive report leaves the drive chosen after it in place", async t =>
         await gate;
       };
     });
-    t.after(() => release());
-    await picker.selectOption(key);
-    await report.click();
-    const held = await arrived;
-    network.hold = null;
-    assert.deepEqual([held.record, held.state], [key, state]);
-    await choose();
-    const before = [await positions.innerText(), checks().length];
-    release();
-    // Every panel has heard a reply once it is in Raw, and a new check would already say so.
-    await raw.filter({hasText: '"driveReport"'}).waitFor({state: "attached"});
-    assert.deepEqual([await positions.innerText(), checks().length], before);
+    try {
+      await picker.selectOption(key);
+      const asked = page.waitForRequest(r => r.url().endsWith("/api/work/invoke") &&
+        r.postDataJSON().id === "drive.summary");
+      await ask();
+      await asked;
+      const held = await arrived;
+      assert.deepEqual([held.record, held.state], [key, state]);
+      await choose();
+      const before = [await positions.innerText(), checks().length];
+      release();
+      // Every panel has heard a reply once it is in Raw, and a new check would already say so.
+      await raw.filter({hasText: '"driveReport"'}).waitFor({state: "attached"});
+      assert.deepEqual([await positions.innerText(), checks().length], before);
+    } finally {
+      network.hold = null;
+      release();
+    }
   }
 
-  const crossing = await record("River crossing");
-  const back = await record("Return leg");
-  await late(crossing, "withheld", async () => {
-    await row("Interrupted drive").click();
-    await verified("2 unplaced");
-  });
-  assert.match(await summary.innerText(), new RegExp(crossing));
-  await report.click();
-  assert.equal((await verified("5 placed")).record, crossing);
+  for (const [name, ask] of Object.entries(routes)) {
+    await t.test("asked for with " + name, async () => {
+      await late(ask, crossing, "withheld", async () => {
+        await row("Interrupted drive").click();
+        await verified("2 unplaced");
+      });
+      assert.match(await summary.innerText(), new RegExp(crossing));
+      await ask();
+      assert.equal((await verified("5 placed")).record, crossing);
 
-  await late(back, "ok", async () => {
-    await row("River crossing").click();
-    await verified("5 placed");
-  });
-  assert.match(await summary.innerText(), new RegExp(back));
-  await report.click();
-  assert.equal((await verified("2 placed")).record, back);
+      await late(ask, back, "ok", async () => {
+        await row("River crossing").click();
+        await verified("5 placed");
+      });
+      assert.match(await summary.innerText(), new RegExp(back));
+      await ask();
+      assert.equal((await verified("2 placed")).record, back);
 
-  await late(back, "ok", () => picker.selectOption(crossing));
-  assert.equal(await summary.textContent(), "");
+      await late(ask, back, "ok", () => picker.selectOption(crossing));
+      assert.equal(await summary.textContent(), "");
+    });
+  }
   assert.deepEqual(errors, []);
 });

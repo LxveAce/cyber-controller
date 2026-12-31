@@ -131,9 +131,10 @@ def test_passive_observations_stop_save_and_report(workspace):
     saved = send("drive.finish", {"record": record})
     assert saved.json["result"]["state"] == "stopped"
     assert not ingestor.feed.handlers()
-    summary = send("drive.summary", {"record": record}).json["result"]
+    summary = send("drive.summary", {"record": record, "choice": 3}).json["result"]
+    assert (summary["record"], summary["choice"]) == (record, 3)
     assert summary["overview"]["wifi"] == 1 and summary["state"] == "ok"
-    assert send("drive.summary", {"record": "../unlisted"}).status_code == 404
+    assert send("drive.summary", {"record": "../unlisted", "choice": 0}).status_code == 404
 
 
 def test_review_binds_board_preferences_and_revision(workspace):

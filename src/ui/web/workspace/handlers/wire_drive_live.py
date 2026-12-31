@@ -148,7 +148,7 @@ def bind(services):
             abort(404, "Choose a saved drive from this page.")
         result = report.build_report(services.field.service("survey"), record)
         keys = ("state", "message", "overview", "journey", "rows", "damaged_rows", "truncated")
-        return dict(kind="driveReport", record=record,
+        return dict(kind="driveReport", record=record, choice=call.request["choice"],
                     **{k: result[k] for k in keys if k in result})
 
     begin.subjects = subjects

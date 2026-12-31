@@ -66,7 +66,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     run("drive.preflight");
   };
   records.onchange = () => {
-    requests["drive.summary"] = {record: records.value};
+    requests["drive.summary"] = {record: records.value,
+      choice: requests["drive.summary"]?.choice || 0};
     summary.textContent = "";
   };
 
@@ -88,11 +89,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
       inputs.disabled = true;
     }
     if (follows) refresh.disabled = true;
-    const sent = context.attempt(id, requests[id] || {});
-    if (id === "drive.summary") {
-      host.dispatchEvent(new doc.defaultView.CustomEvent("driveReportAsked", {detail: sent}));
-    }
-    const outcome = await sent;
+    const outcome = await context.attempt(id, requests[id] || {});
     if (life.signal.aborted || ticket !== generation) return;
     if (starts) {
       starting = false;

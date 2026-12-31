@@ -138,7 +138,7 @@ test("The palette opens the dock with a new sample and Drive uses the new storag
   // Another Drive panel can ask for its own read while the recorder is mounting.
   const extra = page.waitForRequest(req => new URL(req.url()).pathname === "/api/work/invoke" &&
     req.postDataJSON().id === "drive.summary");
-  await page.evaluate(() => window.workspace.invoke("drive.summary", {record: ""}));
+  await page.evaluate(() => window.workspace.invoke("drive.summary", {record: "", choice: 0}));
   await extra;
   await inputsCheck.click();
   await page.getByText(/Free space 96 MiB/).first().waitFor();

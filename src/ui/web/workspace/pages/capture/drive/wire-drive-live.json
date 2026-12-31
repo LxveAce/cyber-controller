@@ -53,7 +53,7 @@
       "dangerClass": ["READ"], "qualifiers": [],
       "prerequisites": [{"capability":"local","equals":true,"reason":"Use this computer for Drive."}],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["grid"], "handler": "drive.summary", "requestSchema": {"record":"string"},
+      "context": ["grid"], "handler": "drive.summary", "requestSchema": {"record":"string","choice":"integer"},
       "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
     }
   ]

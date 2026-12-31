@@ -13,7 +13,6 @@ WorkspaceRoutes.registerExtension("drive", "wire-trip", (root, context) => {
     track_limit: "Track truncated"
   };
   let ticket = 0;
-  let report = null;
 
   function add(parent, tag, text, style = "") {
     const node = doc.createElement(tag);
@@ -97,17 +96,12 @@ WorkspaceRoutes.registerExtension("drive", "wire-trip", (root, context) => {
     if (ticket === current && outcome.state !== "done") unavailable();
   }
 
-  host.addEventListener("driveReportAsked", ({detail: sent}) => {
-    const asked = report = {overtaken: false};
-    const ended = () => {
-      if (report === asked) report = null;
-    };
-    sent.then(ended, ended);
-  }, {signal: life.signal});
   host.addEventListener("workspace-row", ({detail}) => {
     if (detail.documentId === context.documentId && detail.revision === context.revision) {
-      // The picker keeps its own drive, so only this tells a late report that a row came after it.
-      if (report) report.overtaken = true;
+      // The button, the menus and the palette all send this request, and the report gives its number
+      // back. A report asked for before this row then no longer fits.
+      const next = context.requests["drive.summary"];
+      if (next) next.choice++;
       check(detail.key);
     }
   }, {signal: life.signal});
@@ -116,7 +110,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-trip", (root, context) => {
   }, {signal: life.signal});
   host.addEventListener("result", ({detail}) => {
     if (detail?.kind === "driveReport") {
-      if (report?.overtaken || detail.record !== context.requests["drive.summary"]?.record) return;
+      const wanted = context.requests["drive.summary"];
+      if (detail.record !== wanted?.record || detail.choice !== wanted.choice) return;
       // The report refuses a drive with withheld rows. This check leaves those rows out and counts them.
       if (["ok", "damaged", "empty", "withheld"].includes(detail.state)) check(detail.record);
       else unavailable();
