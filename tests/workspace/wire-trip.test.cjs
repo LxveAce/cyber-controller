@@ -8,7 +8,7 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 const {chromium} = require("playwright-core");
 
-test("Drive checks two saved board streams, gaps, interruption and refusal without starting", async t => {
+async function mount(t) {
   const browser = await chromium.launch({headless: true, channel: "chrome",
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_trip"],
@@ -27,7 +27,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
   const errors = [];
   const posts = [];
   const driveReads = new Set();
-  let denied = false;
+  const network = {denied: false, hold: null};
   page.on("pageerror", error => errors.push(error.message));
   await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
@@ -38,7 +38,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
     }
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
       ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
-    if (denied) headers.Forwarded = "for=192.0.2.1";
+    if (network.denied) headers.Forwarded = "for=192.0.2.1";
     const data = req.postData();
     const event = url.pathname === "/api/work/invoke" ? JSON.parse(data) : null;
     if (event && !driveReads.has(event.id)) {
@@ -58,6 +58,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
     } else if (event) {
       posts.push({event, reply: JSON.parse(response.body), status: response.status});
     }
+    if (event?.id === "drive.summary" && network.hold) await network.hold(JSON.parse(response.body));
     await route.fulfill(response);
   });
 
@@ -77,6 +78,19 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
     assert.equal(await panel.getByRole("listitem").count(), result.rows.length);
     return result;
   }
+  // The first load waits for the app to start, which a busy machine makes slow.
+  await page.goto(origin + "/work/capture/drive", {timeout: 30000});
+  await page.getByText(/USB-A is ready/).waitFor();
+  assert.equal(await report.count(), 1);
+  const picker = page.getByRole("group", {name: "Saved drives"}).getByRole("combobox");
+  const record = name => picker.locator("option").filter({hasText: name}).getAttribute("value");
+  return {page, panel, row, report, raw, checks, verified, picker, record, posts, errors, network,
+    driveReads};
+}
+
+test("Drive checks two saved board streams, gaps, interruption and refusal without starting", async t => {
+  const {page, panel, row, report, raw, checks, verified, picker, record, posts, errors, network,
+    driveReads} = await mount(t);
   async function menu() {
     const response = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
       r.request().postDataJSON().id === "drive.positions");
@@ -88,9 +102,6 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
     return (await response).status();
   }
 
-  await page.goto(origin + "/work/capture/drive");
-  await page.getByText(/USB-A is ready/).waitFor();
-  assert.equal(await report.count(), 1);
   await row("Interrupted drive").click();
   const interrupted = await verified("2 unplaced");
   assert.ok(interrupted.recordingInterrupted && interrupted.partial);
@@ -107,8 +118,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
   assert.equal(await menu(), 200);
   assert.equal(checks().at(-1).event.request.record, second.record);
 
-  const picker = page.getByRole("group", {name: "Saved drives"}).getByRole("combobox");
-  const crossing = await picker.locator("option").filter({hasText: "River crossing"}).getAttribute("value");
+  const crossing = await record("River crossing");
   await picker.selectOption(crossing);
   await report.click();
   const first = await verified("5 placed");
@@ -133,7 +143,7 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
   await panel.scrollIntoViewIfNeeded();
   const proof = await page.screenshot();
 
-  denied = true;
+  network.denied = true;
   assert.equal(await menu(), 403);
   await panel.getByText(/Positions unavailable/).waitFor();
   assert.equal(await raw.textContent(), "");
@@ -156,4 +166,55 @@ test("Drive checks two saved board streams, gaps, interruption and refusal witho
   assert.ok(!posts.some(p => p.event.id === "drive.begin" || p.event.id === "drive.protect"));
   assert.deepEqual(errors, []);
   if (process.env.WIRE_TRIP_PROOF) await writeFile(process.env.WIRE_TRIP_PROOF, proof, {flag: "wx"});
+});
+
+test("A late drive report leaves the drive chosen after it in place", async t => {
+  const {page, panel, row, report, raw, checks, verified, picker, record, errors, network} = await mount(t);
+  const summary = page.getByRole("group", {name: "Saved drives"}).locator("p");
+  const positions = panel.getByRole("status");
+
+  async function late(key, state, choose) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const arrived = new Promise(resolve => {
+      network.hold = async ({result}) => {
+        resolve(result);
+        await gate;
+      };
+    });
+    t.after(() => release());
+    await picker.selectOption(key);
+    await report.click();
+    const held = await arrived;
+    network.hold = null;
+    assert.deepEqual([held.record, held.state], [key, state]);
+    await choose();
+    const before = [await positions.innerText(), checks().length];
+    release();
+    // Every panel has heard a reply once it is in Raw, and a new check would already say so.
+    await raw.filter({hasText: '"driveReport"'}).waitFor({state: "attached"});
+    assert.deepEqual([await positions.innerText(), checks().length], before);
+  }
+
+  const crossing = await record("River crossing");
+  const back = await record("Return leg");
+  await late(crossing, "withheld", async () => {
+    await row("Interrupted drive").click();
+    await verified("2 unplaced");
+  });
+  assert.match(await summary.innerText(), new RegExp(crossing));
+  await report.click();
+  assert.equal((await verified("5 placed")).record, crossing);
+
+  await late(back, "ok", async () => {
+    await row("River crossing").click();
+    await verified("5 placed");
+  });
+  assert.match(await summary.innerText(), new RegExp(back));
+  await report.click();
+  assert.equal((await verified("2 placed")).record, back);
+
+  await late(back, "ok", () => picker.selectOption(crossing));
+  assert.equal(await summary.textContent(), "");
+  assert.deepEqual(errors, []);
 });
